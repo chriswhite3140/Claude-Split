@@ -17,7 +17,11 @@
  *   goes under the notch (0 on desktop browsers, so desktop is unchanged). On phones
  *   the bar is 64px tall with 22px icons and 12px labels (tighter letter spacing on
  *   narrow screens instead of cutting labels off), and More panel items are 16px text,
- *   52px tall. CSS and index.html only, no behaviour change.
+ *   52px tall. The fixed overlays (all .modal-overlay modals, the Log Today wizard,
+ *   Create Draft IC, the code detail side panel) also get safe-area padding, and on
+ *   phones the full-screen wizard and modals fill that padded area instead of
+ *   100vw/100vh, so no close, back or save button sits under the status bar or home
+ *   indicator. CSS and index.html only, no behaviour change.
  * v1.16.26 - Phone bottom bar. Under 768px the sidebar strip showed one full-width
  *   menu button at a time, so it was hard to move around on a phone. Below 768px the
  *   sidebar now shows only the ClassTracker name, and a bar fixed to the bottom of the

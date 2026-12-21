@@ -6140,6 +6140,33 @@ test('v1.16.27: viewport-fit=cover is set, body has top/left/right safe-area pad
   assert.strictEqual((css.match(/--mbar-height:/g) || []).length, 1, '--mbar-height is defined in exactly one place');
 });
 
+test('v1.16.27: every fixed overlay with buttons gets all four safe-area insets, and on phones the full-screen wizard and modals fill the padded area instead of 100vw/100vh', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
+  const overlayRule = css.match(/\.modal-overlay,\s*#dl-overlay,\s*#stub-ic-overlay \{([^}]*)\}/);
+  assert.ok(overlayRule, 'one rule pads .modal-overlay, #dl-overlay and #stub-ic-overlay');
+  ['top', 'right', 'bottom', 'left'].forEach(side =>
+    assert.ok(overlayRule[1].includes('env(safe-area-inset-' + side + ', 0px)'), 'overlay inset ' + side));
+  const panelRule = css.match(/#code-detail-panel \{([^}]*)\}/)[1];
+  ['top', 'right', 'bottom'].forEach(side =>
+    assert.ok(panelRule.includes('padding-' + side + ': env(safe-area-inset-' + side + ', 0px);'), 'side panel inset ' + side));
+  const mobileBlock = css.match(/@media \(max-width: 767px\) \{[\s\S]*?\n\}/)[0];
+  const dl = mobileBlock.match(/#dl-overlay > div \{([^}]*)\}/)[1];
+  const modal = mobileBlock.match(/\n  \.modal \{([^}]*)\}/)[1];
+  [dl, modal].forEach(r => {
+    assert.ok(!/100vh|100vw/.test(r), 'full-screen boxes must not use 100vh/100vw (they would ignore the overlay padding)');
+    assert.ok(/max-height: 100% !important;/.test(r) && /width: 100% !important;/.test(r), 'full-screen boxes fill the padded overlay');
+  });
+  assert.ok(/height: 100%;/.test(dl), 'wizard fills the padded height');
+  assert.ok(/#stub-ic-overlay > div \{ max-height: min\(90vh, 100%\) !important; \}/.test(mobileBlock), 'Create Draft IC capped to the padded overlay');
+  // app.js must not set padding inline on these containers, or the CSS padding would lose.
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  for (const id of ['dl-overlay', 'stub-ic-overlay', 'code-detail-panel']) {
+    const m = appSrc.match(new RegExp("\\.id = '" + id + "';\\s*\\n\\s*\\w+\\.style\\.cssText = '([^']*)'"));
+    assert.ok(m, 'found inline style for #' + id);
+    assert.ok(!/padding/.test(m[1]), '#' + id + ' inline style must not set padding');
+  }
+});
+
 // ── Summary ─────────────────────────────────────────────────────────────────────
 (async () => {
   for (const { name, fn } of asyncTests) {
