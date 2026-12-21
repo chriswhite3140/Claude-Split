@@ -5646,8 +5646,13 @@ function makeNavHighlightSandbox() {
   NAV_BTN_IDS.forEach(id => { navBtns[id] = makeTrackedNavBtn(id); });
   const genericElCache = {};
 
+  // Listeners app.js registers on document are recorded (not run), so a test can
+  // drive the real delegated click handler (v1.16.26 bottom-bar tests).
+  const docListeners = {};
   const navDocumentStub = {
-    addEventListener() {}, removeEventListener() {},
+    addEventListener(type, fn) { (docListeners[type] = docListeners[type] || []).push(fn); },
+    removeEventListener() {},
+    _listeners: docListeners,
     getElementById(id) {
       if (navBtns[id]) return navBtns[id];
       return genericElCache[id] || (genericElCache[id] = makeGenericStubEl());
@@ -5940,6 +5945,177 @@ test('toggleNavMore() opens and closes More; moving to a top item does not auto-
   nav.toggleNavMore();
   assert.strictEqual(wrap.hidden, true, 'second toggle closes');
   assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false');
+});
+
+// ── Phone bottom bar (v1.16.26) ─────────────────────────────────────────────────
+console.log('Phone bottom bar');
+
+const MBAR_TABS = ['dashboard', 'students', 'overview', 'bulk-assess', 'log-today', 'more'];
+const MBAR_MORE_VIEWS = ['daily-log', 'unit-plans', 'planner', 'coverage', 'standards-judgments',
+  'progression-placement', 'curriculum', 'standards', 'progressions', 'admin'];
+
+function makeTrackedEl(id, extra) {
+  const classes = new Set();
+  const attrs = {};
+  return Object.assign({
+    id, hidden: false, dataset: {},
+    classList: {
+      add(c) { classes.add(c); }, remove(c) { classes.delete(c); },
+      toggle(c, force) { const on = force !== undefined ? force : !classes.has(c); if (on) classes.add(c); else classes.delete(c); return on; },
+      contains(c) { return classes.has(c); },
+    },
+    setAttribute(k, v) { attrs[k] = String(v); },
+    getAttribute(k) { return k in attrs ? attrs[k] : null; },
+    removeAttribute(k) { delete attrs[k]; },
+  }, extra || {});
+}
+
+// The More sandbox plus tracked #mbar-<tab> buttons, the More panel, its backdrop and
+// its 10 items, wired into the same document stub app.js uses.
+function makeMobileBarSandbox() {
+  const ctx = makeNavMoreSandbox();
+  const doc = ctx.sandbox.document;
+  const mbarBtns = {};
+  MBAR_TABS.forEach(t => { mbarBtns[t] = makeTrackedEl('mbar-' + t); });
+  const panel = makeTrackedEl('mbar-more-panel', { hidden: true });
+  const backdrop = makeTrackedEl('mbar-backdrop', { hidden: true });
+  const items = MBAR_MORE_VIEWS.map(v => makeTrackedEl('', { dataset: { view: v } }));
+  const origGet = doc.getElementById.bind(doc);
+  const origQsa = doc.querySelectorAll.bind(doc);
+  doc.getElementById = (id) => {
+    if (id.startsWith('mbar-') && mbarBtns[id.slice(5)]) return mbarBtns[id.slice(5)];
+    if (id === 'mbar-more-panel') return panel;
+    if (id === 'mbar-backdrop') return backdrop;
+    return origGet(id);
+  };
+  doc.querySelectorAll = (sel) => (sel === '.mbar-more-item' ? items : origQsa(sel));
+  return Object.assign(ctx, { mbarBtns, panel, backdrop, items });
+}
+
+function assertOnlyMbarActive(mbarBtns, tab, msg) {
+  for (const t of MBAR_TABS) {
+    const on = t === tab;
+    assert.strictEqual(mbarBtns[t].classList.contains('active'), on, `${msg}: mbar-${t} must be ${on ? 'active' : 'inactive'}`);
+    assert.strictEqual(mbarBtns[t].getAttribute('aria-current'), on ? 'page' : null, `${msg}: mbar-${t} aria-current`);
+  }
+}
+
+test('bottom bar: showView() lights the matching bar button for each of the 4 direct views, and the desktop sidebar highlight is the same as before', () => {
+  const cases = { 'dashboard': 'nav-dashboard', 'students': 'nav-students', 'overview': 'nav-overview', 'bulk-assess': 'nav-bulk-assess' };
+  for (const [view, navId] of Object.entries(cases)) {
+    const { sandbox: nav, navBtns, mbarBtns } = makeMobileBarSandbox();
+    nav.showView(view);
+    assertOnlyMbarActive(mbarBtns, view, `showView('${view}')`);
+    assertOnlyActive(navBtns, navId, `showView('${view}') sidebar`);
+  }
+});
+
+test('bottom bar: Students stays lit on student-detail', () => {
+  const { sandbox: nav, navBtns, mbarBtns, getState } = makeMobileBarSandbox();
+  nav.showView('dashboard');
+  getState().students = [{ id: 's1', first_name: 'A', last_name: 'B', year_level: '3' }];
+  nav.openStudentDetail('s1');
+  assertOnlyMbarActive(mbarBtns, 'students', 'openStudentDetail');
+  assertOnlyActive(navBtns, 'nav-students', 'openStudentDetail sidebar');
+});
+
+test('bottom bar: More is lit for every view in the More panel (incl. Data & Settings), and only that panel item is marked current', () => {
+  for (const view of MBAR_MORE_VIEWS) {
+    const { sandbox: nav, navBtns, mbarBtns, items } = makeMobileBarSandbox();
+    nav.showView(view);
+    assertOnlyMbarActive(mbarBtns, 'more', `showView('${view}')`);
+    assertOnlyActive(navBtns, 'nav-' + view, `showView('${view}') sidebar`);
+    items.forEach(it => assert.strictEqual(it.classList.contains('active'), it.dataset.view === view, `panel item ${it.dataset.view} for '${view}'`));
+  }
+});
+
+test('bottom bar: the init() restore path (setCurrentView + syncNavHighlight) also lights the bar, and switching views moves the highlight', () => {
+  const { sandbox: nav, mbarBtns } = makeMobileBarSandbox();
+  nav.setCurrentView('coverage', { persist: false });
+  nav.syncNavHighlight();
+  assertOnlyMbarActive(mbarBtns, 'more', 'restored coverage');
+  nav.showView('overview');
+  assertOnlyMbarActive(mbarBtns, 'overview', 'then showView(overview)');
+});
+
+test('bottom bar: mobileBarTabForView maps every view; an unknown view lights nothing', () => {
+  const { sandbox: nav } = makeMobileBarSandbox();
+  assert.strictEqual(nav.mobileBarTabForView('student-detail'), 'students');
+  MBAR_MORE_VIEWS.forEach(v => assert.strictEqual(nav.mobileBarTabForView(v), 'more', v));
+  assert.strictEqual(nav.mobileBarTabForView('not-a-view'), null);
+});
+
+test('bottom bar: delegated clicks call the same functions as the sidebar (showView / openDailyLogWizard), close the More panel, and More / backdrop toggle it', () => {
+  const { sandbox: nav, panel, backdrop, mbarBtns } = makeMobileBarSandbox();
+  const clickHandlers = nav.document._listeners.click || [];
+  assert.ok(clickHandlers.length > 0, 'sanity: app.js registered a document click handler');
+  const calls = [];
+  nav.showView = (v) => calls.push(['showView', v]);
+  nav.openDailyLogWizard = () => calls.push(['openDailyLogWizard']);
+  function click(dataset) {
+    const el = { dataset };
+    const target = { closest: (sel) => (sel === '[data-action]' ? el : null) };
+    clickHandlers.forEach(h => h({ target, preventDefault() {}, stopPropagation() {} }));
+  }
+  click({ action: 'toggleMobileMore' });
+  assert.strictEqual(panel.hidden, false, 'More opens the panel');
+  assert.strictEqual(backdrop.hidden, false, 'backdrop shows with the panel');
+  assert.strictEqual(mbarBtns.more.getAttribute('aria-expanded'), 'true');
+  click({ action: 'toggleMobileMore' });
+  assert.strictEqual(panel.hidden, true, 'More again closes the panel');
+  assert.strictEqual(mbarBtns.more.getAttribute('aria-expanded'), 'false');
+  click({ action: 'toggleMobileMore' });
+  click({ action: 'closeMobileMore' });
+  assert.strictEqual(panel.hidden, true, 'tapping the backdrop closes the panel');
+  assert.strictEqual(backdrop.hidden, true);
+  click({ action: 'toggleMobileMore' });
+  click({ action: 'mobileNavGo', view: 'unit-plans' });
+  assert.strictEqual(panel.hidden, true, 'tapping a panel item closes the panel');
+  click({ action: 'toggleMobileMore' });
+  click({ action: 'mobileLogToday' });
+  assert.strictEqual(panel.hidden, true, 'tapping Log Today closes the panel');
+  click({ action: 'mobileNavGo', view: 'dashboard' });
+  assert.deepStrictEqual(calls, [['showView', 'unit-plans'], ['openDailyLogWizard'], ['showView', 'dashboard']]);
+});
+
+test('index.html bottom bar: 6 buttons in order, none is .nav-btn or has a nav- id; More panel lists the 10 views in order and each calls the same showView() view as its sidebar button', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const barStart = html.indexOf('<nav class="mbar" id="mbar"');
+  assert.ok(barStart !== -1, 'the bottom bar must exist');
+  const bar = html.slice(barStart, html.indexOf('</nav>', barStart));
+  const barIds = Array.from(bar.matchAll(/<button[^>]*\sid="([^"]+)"/g)).map(m => m[1]);
+  assert.deepStrictEqual(barIds, MBAR_TABS.map(t => 'mbar-' + t));
+  const labels = Array.from(bar.matchAll(/<span class="mbar-label">([^<]+)<\/span>/g)).map(m => m[1]);
+  assert.deepStrictEqual(labels, ['Dashboard', 'Students', 'Overview', 'Assess', 'Log Today', 'More']);
+  const panelStart = html.indexOf('id="mbar-more-panel"');
+  const panelHtml = html.slice(panelStart, html.indexOf('</div>', panelStart));
+  const mobileChunk = bar + panelHtml;
+  assert.ok(!/class="[^"]*\bnav-btn\b/.test(mobileChunk), 'no bottom-bar or panel button may use .nav-btn');
+  assert.ok(!/\sid="nav-/.test(mobileChunk), 'no bottom-bar or panel element may use a nav- id');
+  assert.ok(/<div class="mbar-more-panel" id="mbar-more-panel"[^>]*\shidden>/.test(html), 'the panel starts closed');
+
+  const panelViews = Array.from(panelHtml.matchAll(/data-view="([^"]+)"/g)).map(m => m[1]);
+  assert.deepStrictEqual(panelViews, MBAR_MORE_VIEWS, 'panel order: Session History … Data & Settings');
+  // Each panel view and each direct bar view must match a sidebar button's own showView() argument.
+  const sidebarViews = {};
+  for (const m of html.matchAll(/<button class="nav-btn[^"]*" onclick="showView\('([^']+)'\)" id="([^"]+)"/g)) sidebarViews[m[1]] = m[2];
+  panelViews.concat(['dashboard', 'students', 'overview', 'bulk-assess']).forEach(v =>
+    assert.ok(sidebarViews[v], `the sidebar has a showView('${v}') button`));
+  assert.ok(/onclick="openDailyLogWizard\(\)" id="nav-log-today"/.test(html),
+    'sidebar Log Today calls openDailyLogWizard(), which the bar\'s mobileLogToday action also calls');
+});
+
+test('styles.css: the bottom bar is hidden outside the phone media query, shown inside it, and the phone block hides the sidebar menu and pads .main for the bar plus the safe area', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
+  assert.ok(/\.mbar,\s*\.mbar-more-panel,\s*\.mbar-backdrop \{ display: none; \}/.test(css), 'base rule hides the bar at every width');
+  const mobileBlock = css.match(/@media \(max-width: 767px\) \{[\s\S]*?\n\}/)[0];
+  assert.ok(/\.sidebar-nav \{ display: none; \}/.test(mobileBlock), 'sidebar menu hidden on phones');
+  assert.ok(/\.mbar \{[^}]*display: flex;[^}]*position: fixed;/.test(mobileBlock), 'bar shown and fixed on phones');
+  assert.ok(/\.main \{ padding-bottom: calc\(var\(--mbar-height\) \+ env\(safe-area-inset-bottom, 0px\)\); \}/.test(mobileBlock), '.main bottom padding');
+  assert.ok(/--mbar-height: (\d+)px/.test(mobileBlock) && Number(mobileBlock.match(/--mbar-height: (\d+)px/)[1]) >= 44, 'bar button height >= 44px');
+  // Nothing outside the phone block shows the bar.
+  const outside = css.replace(mobileBlock, '');
+  assert.ok(!/\.mbar[^{]*\{[^}]*display: (flex|block)/.test(outside), 'no rule outside the phone block may show the bar');
 });
 
 // ── Summary ─────────────────────────────────────────────────────────────────────

@@ -10,6 +10,14 @@
  * Repo:   https://github.com/chriswhite3140/class-tracker-split
  * Live:   https://chriswhite3140.github.io/class-tracker-split
  *
+ * v1.16.26 - Phone bottom bar. Under 768px the sidebar strip showed one full-width
+ *   menu button at a time, so it was hard to move around on a phone. Below 768px the
+ *   sidebar now shows only the ClassTracker name, and a bar fixed to the bottom of the
+ *   screen has 6 buttons: Dashboard, Students, Overview, Assess, Log Today, More. More
+ *   opens a panel with the other 10 views. Each button calls the same function as its
+ *   sidebar button. syncNavHighlight() also highlights the bar (Students on
+ *   student-detail, More for any view in the panel). Nothing changes at 768px and
+ *   wider, and no nav- id or .nav-btn is reused.
  * v1.16.25 - Simpler sidebar. The teacher uses 5 of the 15 menu items day to day, so
  *   only Dashboard, Students, Class Overview, Bulk Assess and Log Today show at the
  *   top. Every other item (Session History through Progressions, same order) sits
@@ -760,7 +768,7 @@ if (TEST_MODE_ACTIVE) {
   })();
 }
 
-const APP_VERSION = '1.16.25';
+const APP_VERSION = '1.16.26';
 // Cache version is tied to APP_VERSION so any version bump auto-invalidates the CSV cache.
 const CSV_CACHE_VERSION = APP_VERSION;
 const LESSON_PLANS_STORAGE_KEY = 'ct_planner_lessons_v2';
@@ -1891,6 +1899,63 @@ function syncNavHighlight() {
   if (nb && typeof nb.closest === 'function' && nb.closest('#nav-more-items')) {
     setNavMoreOpen(true);
   }
+  // v1.16.26: the phone bottom bar (index.html #mbar, shown only under 768px). Its
+  // buttons are not .nav-btn and have no nav- id, so the lines above never touch
+  // them; this sets their highlight separately from the same state.currentView.
+  syncMobileBarHighlight();
+}
+
+// v1.16.26: which phone bottom-bar button stands for a view. student-detail maps to
+// Students (same rule as the sidebar). Every view listed in the bar's More panel maps
+// to 'more'. Anything else (no such view yet) maps to null, so no button is lit.
+// The lists live inside the function, not as top-level consts, so this is safe to call
+// at any point during start-up.
+function mobileBarTabForView(view) {
+  const v = view === 'student-detail' ? 'students' : view;
+  const direct = ['dashboard', 'students', 'overview', 'bulk-assess'];
+  const moreViews = ['daily-log', 'unit-plans', 'planner', 'coverage', 'standards-judgments',
+    'progression-placement', 'curriculum', 'standards', 'progressions', 'admin'];
+  if (direct.indexOf(v) !== -1) return v;
+  if (moreViews.indexOf(v) !== -1) return 'more';
+  return null;
+}
+
+// v1.16.26: lights exactly one phone bottom-bar button (#mbar-<tab>) for the current
+// view, and marks the current item inside the More panel. Log Today opens the wizard
+// as an overlay without changing state.currentView, so it is never lit, the same as
+// the sidebar's Log Today button.
+function syncMobileBarHighlight() {
+  const tab = mobileBarTabForView(state.currentView);
+  ['dashboard', 'students', 'overview', 'bulk-assess', 'log-today', 'more'].forEach(t => {
+    const b = document.getElementById('mbar-' + t);
+    if (!b) return;
+    const on = t === tab;
+    b.classList.toggle('active', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  document.querySelectorAll('.mbar-more-item').forEach(item => {
+    const on = !!(item.dataset && item.dataset.view === state.currentView);
+    item.classList.toggle('active', on);
+  });
+}
+
+// v1.16.26: opens or closes the phone More panel (and the backdrop behind it that
+// catches a tap outside the panel). Separate from the sidebar's setNavMoreOpen().
+function setMobileMoreOpen(open) {
+  const panel = document.getElementById('mbar-more-panel');
+  const backdrop = document.getElementById('mbar-backdrop');
+  const btn = document.getElementById('mbar-more');
+  if (panel) panel.hidden = !open;
+  if (backdrop) backdrop.hidden = !open;
+  if (btn) {
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.classList.toggle('open', !!open);
+  }
+}
+
+function toggleMobileMore() {
+  const panel = document.getElementById('mbar-more-panel');
+  setMobileMoreOpen(!!(panel && panel.hidden));
 }
 
 // Opens or closes the sidebar "More" group (v1.16.25). Uses the hidden attribute on
@@ -7724,6 +7789,27 @@ document.addEventListener('click', function(e) {
     }
     if (act === 'toggleNavMore') {
       toggleNavMore();
+      return;
+    }
+    // v1.16.26: phone bottom bar + its More panel (index.html #mbar). Each target
+    // calls the same function as the matching sidebar button: showView(view) or
+    // openDailyLogWizard(). Any bar or panel tap closes the More panel first.
+    if (act === 'mobileNavGo' && actionEl.dataset.view) {
+      setMobileMoreOpen(false);
+      showView(actionEl.dataset.view);
+      return;
+    }
+    if (act === 'mobileLogToday') {
+      setMobileMoreOpen(false);
+      openDailyLogWizard();
+      return;
+    }
+    if (act === 'toggleMobileMore') {
+      toggleMobileMore();
+      return;
+    }
+    if (act === 'closeMobileMore') {
+      setMobileMoreOpen(false);
       return;
     }
   }

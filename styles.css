@@ -3188,8 +3188,18 @@ body[data-text-size="large"] {
   }
 }
 
-/* Mobile (< 768px) — collapse sidebar to icon strip, full-width main */
+/* Phone bottom bar (v1.16.26). Hidden at every width by default; only the
+   max-width: 767px block below shows it. These classes are new and are not used by
+   the desktop sidebar, so nothing here changes the layout at 768px and wider. */
+.mbar,
+.mbar-more-panel,
+.mbar-backdrop { display: none; }
+@keyframes mbarSlideUp { from { transform: translateY(16px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* Mobile (< 768px) — sidebar shows only the app name; navigation moves to the
+   bottom bar (v1.16.26), full-width main */
 @media (max-width: 767px) {
+  :root { --mbar-height: 56px; }
   .app { flex-direction: column; }
 
   .sidebar {
@@ -3215,38 +3225,101 @@ body[data-text-size="large"] {
   .sidebar-logo #sidebar-version { display: none; }
   .sidebar-logo .logo-name { font-size: 13px; }
 
-  .sidebar-nav {
-    display: flex;
-    flex-direction: row;
-    flex: 1;
-    overflow-x: auto;
-    padding: 4px 6px;
-    gap: 2px;
-  }
-  .nav-section { display: none; }
-  /* The More toggle stays visible in the horizontal strip (it is not a .nav-section),
-     so every item is still reachable. When open, display: contents lets its items
-     flow into the same scrolling row as the top items. */
-  .nav-more-toggle {
-    width: auto;
-    margin-top: 0;
-    padding: 6px 10px;
-    white-space: nowrap;
-    flex-shrink: 0;
-    gap: 6px;
-  }
-  .nav-more-items { display: contents; }
-  .nav-more-items[hidden] { display: none; }
-  .nav-btn {
-    white-space: nowrap;
-    flex-shrink: 0;
-    font-size: 11px;
-    padding: 6px 10px;
-    border-radius: 6px;
-  }
-  .nav-btn .nav-icon { display: none; }
+  /* v1.16.26: the sidebar's menu buttons and More toggle are hidden on phones (every
+     .nav-btn, the More toggle and the section labels live inside .sidebar-nav). The
+     buttons stay in the page, so syncNavHighlight() still finds them by id. The
+     bottom bar below replaces them. */
+  .sidebar-nav { display: none; }
 
   .sidebar-footer { display: none; }
+
+  /* Phone bottom bar (v1.16.26): 6 equal-width buttons, icon above label. */
+  .mbar {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 80;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .mbar-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: var(--mbar-height);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 6px 2px;
+    border: none;
+    background: none;
+    color: var(--text-muted);
+    font-family: 'Instrument Sans', sans-serif;
+    font-size: 10px;
+    line-height: 1.1;
+    cursor: pointer;
+  }
+  .mbar-icon { font-size: 18px; line-height: 1; }
+  .mbar-label {
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mbar-btn.active { background: var(--status-info-bg); color: var(--status-info-text); }
+  .mbar-btn.open { color: var(--text); }
+
+  /* Tapping the dimmed area outside the panel closes it (data-action closeMobileMore). */
+  .mbar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 78;
+    background: var(--overlay);
+  }
+  .mbar-more-panel {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: calc(var(--mbar-height) + env(safe-area-inset-bottom, 0px));
+    z-index: 79;
+    max-height: calc(100vh - var(--mbar-height) - env(safe-area-inset-bottom, 0px) - 48px);
+    overflow-y: auto;
+    padding: 6px 0;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    border-radius: 12px 12px 0 0;
+    animation: mbarSlideUp 0.18s ease;
+  }
+  .mbar-backdrop[hidden],
+  .mbar-more-panel[hidden] { display: none; }
+  .mbar-more-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 48px;
+    width: 100%;
+    padding: 0 18px;
+    border: none;
+    background: none;
+    color: var(--text);
+    font-family: 'Instrument Sans', sans-serif;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .mbar-more-item.active { background: var(--status-info-bg); color: var(--status-info-text); }
+  .mbar-more-icon { width: 20px; text-align: center; color: var(--text3); }
+  .mbar-more-item.active .mbar-more-icon { color: inherit; }
+
+  /* Toasts sit above the bar instead of on top of it. */
+  .toast-wrap { bottom: calc(var(--mbar-height) + env(safe-area-inset-bottom, 0px) + 12px); right: 12px; }
 
   /* Weekly Planner: at phone widths, the collapsible-panel design (see
      .planner-shell-layout above) isn't enough on its own — grid-template-columns is
@@ -3300,6 +3373,9 @@ body[data-text-size="large"] {
   /* flex:1 + min-height:0 (mirrors desktop) so the optional draft-IC banner
      above .app is absorbed by the flex column instead of overflowing 100vh */
   .main { flex: 1; min-height: 0; overflow-y: auto; }
+  /* v1.16.26: room for the fixed bottom bar (and the iPhone home-indicator area) so
+     the bar never covers the end of a page. */
+  .main { padding-bottom: calc(var(--mbar-height) + env(safe-area-inset-bottom, 0px)); }
 
   /* Daily log wizard — full screen on mobile */
   #dl-overlay > div {
@@ -3344,7 +3420,8 @@ body[data-text-size="large"] {
   body { background: #fff !important; color: #111 !important; }
   .sidebar, .topbar, .detail-header, #modal-overlay,
   .btn, button, .nav-btn, .mastery-tab,
-  [id^="nav-"], .sync-status { display: none !important; }
+  [id^="nav-"], .sync-status,
+  .mbar, .mbar-more-panel, .mbar-backdrop { display: none !important; }
   #main-content { margin: 0 !important; padding: 0 !important; }
   .print-report { display: block !important; }
   .app-shell { display: none !important; }

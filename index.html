@@ -107,6 +107,35 @@
   </div>
 </div>
 
+<!-- MOBILE BOTTOM BAR (v1.16.26). Phones only (under 768px): styles.css hides all of
+     this at 768px and wider, and hides the sidebar's menu buttons below 768px.
+     These buttons deliberately do NOT use the nav-btn class or any nav- id, so the
+     desktop sidebar highlight in syncNavHighlight() never sees them. syncNavHighlight()
+     sets .active on the mbar- buttons separately. Clicks go through the delegated
+     data-action handler in app.js and call the same functions as the sidebar buttons
+     (showView(...) and openDailyLogWizard()). -->
+<div class="mbar-backdrop" id="mbar-backdrop" data-action="closeMobileMore" hidden></div>
+<div class="mbar-more-panel" id="mbar-more-panel" aria-label="More views" hidden>
+  <button type="button" class="mbar-more-item" data-action="mobileNavGo" data-view="daily-log"><span class="mbar-more-icon" aria-hidden="true">◷</span> Session History</button>
+  <button type="button" class="mbar-more-item" data-action="mobileNavGo" data-view="unit-plans"><span class="mbar-more-icon" aria-hidden="true">▥</span> Unit Plans</button>
+  <button type="button" class="mbar-more-item" data-action="mobileNavGo" data-view="planner"><span class="mbar-more-icon" aria-hidden="true">▤</span> Weekly Planner</button>
+  <button type="button" class="mbar-more-item" data-action="mobileNavGo" data-view="coverage"><span class="mbar-more-icon" aria-hidden="true">⬡</span> Coverage Gaps</button>
+  <button type="button" class="mbar-more-item" data-action="mobileNavGo" data-view="standards-judgments"><span class="mbar-more-icon" aria-hidden="true">◈</span> Standards Judgments</button>
+  <button type="button" class="mbar-more-item" data-action="mobileNavGo" data-view="progression-placement"><span class="mbar-more-icon" aria-hidden="true">⟡</span> Progression Placement</button>
+  <button type="button" class="mbar-more-item" data-action="mobileNavGo" data-view="curriculum"><span class="mbar-more-icon" aria-hidden="true">≡</span> Curriculum Codes</button>
+  <button type="button" class="mbar-more-item" data-action="mobileNavGo" data-view="standards"><span class="mbar-more-icon" aria-hidden="true">◇</span> Standards</button>
+  <button type="button" class="mbar-more-item" data-action="mobileNavGo" data-view="progressions"><span class="mbar-more-icon" aria-hidden="true">⟡</span> Progressions</button>
+  <button type="button" class="mbar-more-item" data-action="mobileNavGo" data-view="admin"><span class="mbar-more-icon" aria-hidden="true">⚙</span> Data &amp; Settings</button>
+</div>
+<nav class="mbar" id="mbar" aria-label="Main navigation">
+  <button type="button" class="mbar-btn" id="mbar-dashboard" data-action="mobileNavGo" data-view="dashboard"><span class="mbar-icon" aria-hidden="true">◈</span><span class="mbar-label">Dashboard</span></button>
+  <button type="button" class="mbar-btn" id="mbar-students" data-action="mobileNavGo" data-view="students"><span class="mbar-icon" aria-hidden="true">◎</span><span class="mbar-label">Students</span></button>
+  <button type="button" class="mbar-btn" id="mbar-overview" data-action="mobileNavGo" data-view="overview"><span class="mbar-icon" aria-hidden="true">▦</span><span class="mbar-label">Overview</span></button>
+  <button type="button" class="mbar-btn" id="mbar-bulk-assess" data-action="mobileNavGo" data-view="bulk-assess"><span class="mbar-icon" aria-hidden="true">⊞</span><span class="mbar-label">Assess</span></button>
+  <button type="button" class="mbar-btn" id="mbar-log-today" data-action="mobileLogToday"><span class="mbar-icon" aria-hidden="true">✦</span><span class="mbar-label">Log Today</span></button>
+  <button type="button" class="mbar-btn" id="mbar-more" data-action="toggleMobileMore" aria-expanded="false" aria-controls="mbar-more-panel"><span class="mbar-icon" aria-hidden="true">☰</span><span class="mbar-label">More</span></button>
+</nav>
+
 <!-- TOAST CONTAINER -->
 <div class="toast-wrap" id="toast-wrap"></div>
 
