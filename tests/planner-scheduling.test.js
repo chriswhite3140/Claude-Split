@@ -5876,6 +5876,10 @@ test('index.html sidebar order: the 5 top items, then one More toggle wrapping t
   const inside = nav.slice(wrapStart, wrapEnd);
   const insideIds = Array.from(inside.matchAll(/class="nav-btn[^"]*"[^>]*\sid="([^"]+)"/g)).map(m => m[1]);
   assert.deepStrictEqual(insideIds, NAV_MORE_IDS, 'exactly the 9 less-used items, in their original order, must be inside More');
+  const browseIdx = inside.indexOf('<div class="nav-section">Browse Data</div>');
+  assert.ok(browseIdx !== -1, 'the Browse Data heading must stay inside More');
+  assert.ok(browseIdx > inside.indexOf('id="nav-progression-placement"') && browseIdx < inside.indexOf('id="nav-curriculum"'),
+    'Browse Data must sit between Progression Placement and Curriculum Codes, as before');
   const toggleIdx = nav.indexOf('id="nav-more-toggle"');
   NAV_TOP_IDS.forEach(id => assert.ok(nav.indexOf('id="' + id + '"') < toggleIdx, id + ' must sit above the More toggle'));
   assert.ok(nav.indexOf('id="nav-admin"') > wrapEnd, 'Data & Settings must sit after (outside) the More wrapper');
