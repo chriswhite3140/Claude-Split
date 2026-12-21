@@ -6118,6 +6118,28 @@ test('styles.css: the bottom bar is hidden outside the phone media query, shown 
   assert.ok(!/\.mbar[^{]*\{[^}]*display: (flex|block)/.test(outside), 'no rule outside the phone block may show the bar');
 });
 
+test('v1.16.27: viewport-fit=cover is set, body has top/left/right safe-area padding, and the phone bar is 64px with every bar-height consumer reading the same --mbar-height plus the bottom safe area', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.ok(/<meta name="viewport" content="[^"]*viewport-fit=cover[^"]*">/.test(html), 'viewport meta must include viewport-fit=cover');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
+  const bodyRule = css.match(/\nbody \{[^}]*\}/)[0];
+  ['top', 'left', 'right'].forEach(side =>
+    assert.ok(bodyRule.includes('padding-' + side + ': env(safe-area-inset-' + side + ', 0px);'), 'body padding-' + side));
+  const mobileBlock = css.match(/@media \(max-width: 767px\) \{[\s\S]*?\n\}/)[0];
+  assert.ok(/:root \{ --mbar-height: 64px; \}/.test(mobileBlock), 'bar height 64px');
+  assert.ok(/\.mbar-btn \{[^}]*min-height: var\(--mbar-height\);[^}]*font-size: 12px;/.test(mobileBlock), 'buttons use --mbar-height, labels 12px');
+  assert.ok(/\.mbar-icon \{ font-size: 22px;/.test(mobileBlock), 'icons 22px');
+  assert.ok(/\.mbar-label \{[^}]*white-space: nowrap;[^}]*letter-spacing:/.test(mobileBlock), 'labels one line, letter spacing shrinks');
+  assert.ok(!/\.mbar-label \{[^}]*text-overflow/.test(mobileBlock), 'labels are never cut off with an ellipsis');
+  assert.ok(/\.mbar-more-item \{[^}]*min-height: 52px;[^}]*font-size: 16px;/.test(mobileBlock), 'More items 16px, 52px tall');
+  assert.ok(/\.mbar \{[^}]*padding-bottom: env\(safe-area-inset-bottom, 0px\);/.test(mobileBlock), 'bar keeps bottom safe area');
+  ['\\.mbar-more-panel \\{[^}]*bottom: calc\\(var\\(--mbar-height\\) \\+ env\\(safe-area-inset-bottom, 0px\\)\\);',
+   '\\.main \\{ padding-bottom: calc\\(var\\(--mbar-height\\) \\+ env\\(safe-area-inset-bottom, 0px\\)\\); \\}',
+   '\\.toast-wrap \\{ bottom: calc\\(var\\(--mbar-height\\) \\+ env\\(safe-area-inset-bottom, 0px\\) \\+ 12px\\);']
+    .forEach(src => assert.ok(new RegExp(src).test(mobileBlock), 'consumer: ' + src));
+  assert.strictEqual((css.match(/--mbar-height:/g) || []).length, 1, '--mbar-height is defined in exactly one place');
+});
+
 // ── Summary ─────────────────────────────────────────────────────────────────────
 (async () => {
   for (const { name, fn } of asyncTests) {
