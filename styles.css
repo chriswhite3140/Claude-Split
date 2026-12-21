@@ -230,6 +230,38 @@ body[data-text-size="large"] {
 
 .nav-icon { font-size: 15px; width: 18px; text-align: center; }
 
+/* Sidebar "More" group (v1.16.25). The toggle looks like a .nav-section heading but
+   is a real button. It is deliberately not a .nav-btn, so syncNavHighlight() never
+   gives it .active. The explicit [hidden] rule matters: the display:flex below would
+   otherwise beat the browser's own [hidden] { display: none }. */
+.nav-more-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px 10px 4px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  font-family: 'DM Mono', monospace;
+  font-size: var(--label-size);
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text3);
+  cursor: pointer;
+  text-align: left;
+}
+.nav-more-toggle:hover { color: var(--text); }
+.nav-more-chevron { display: inline-block; transition: transform 0.15s; }
+.nav-more-toggle.open .nav-more-chevron { transform: rotate(90deg); }
+.nav-more-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.nav-more-items[hidden] { display: none; }
+
 .sidebar-footer {
   padding: 12px 18px;
   border-top: 1px solid var(--border);
@@ -3192,6 +3224,19 @@ body[data-text-size="large"] {
     gap: 2px;
   }
   .nav-section { display: none; }
+  /* The More toggle stays visible in the horizontal strip (it is not a .nav-section),
+     so every item is still reachable. When open, display: contents lets its items
+     flow into the same scrolling row as the top items. */
+  .nav-more-toggle {
+    width: auto;
+    margin-top: 0;
+    padding: 6px 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+    gap: 6px;
+  }
+  .nav-more-items { display: contents; }
+  .nav-more-items[hidden] { display: none; }
   .nav-btn {
     white-space: nowrap;
     flex-shrink: 0;

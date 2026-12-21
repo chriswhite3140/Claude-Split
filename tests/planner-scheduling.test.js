@@ -5815,6 +5815,129 @@ test('syncNavHighlight() clears a stale highlight rather than only ever adding �
   assertOnlyActive(navBtns, 'nav-coverage', 'second sync must clear the first, not accumulate');
 });
 
+// ── Sidebar "More" group (v1.16.25) ─────────────────────────────────────────────
+console.log('Sidebar More group');
+
+const NAV_TOP_IDS = ['nav-dashboard', 'nav-students', 'nav-overview', 'nav-bulk-assess', 'nav-log-today'];
+const NAV_MORE_IDS = ['nav-daily-log', 'nav-unit-plans', 'nav-planner', 'nav-coverage',
+  'nav-standards-judgments', 'nav-progression-placement', 'nav-curriculum', 'nav-standards', 'nav-progressions'];
+
+// Wires the nav-highlight sandbox's stubs so the More group behaves like the real DOM:
+// buttons inside More answer closest('#nav-more-items') with the wrapper, the wrapper
+// carries a real hidden flag, and the toggle tracks aria-expanded + .open.
+function makeNavMoreSandbox() {
+  const ctx = makeNavHighlightSandbox();
+  const doc = ctx.sandbox.document;
+  const wrap = doc.getElementById('nav-more-items');
+  const toggle = doc.getElementById('nav-more-toggle');
+  const attrs = {};
+  const toggleClasses = new Set();
+  toggle.setAttribute = (k, v) => { attrs[k] = String(v); };
+  toggle.getAttribute = (k) => (k in attrs ? attrs[k] : null);
+  toggle.classList = {
+    add(c) { toggleClasses.add(c); }, remove(c) { toggleClasses.delete(c); },
+    toggle(c, force) { const on = force !== undefined ? force : !toggleClasses.has(c); if (on) toggleClasses.add(c); else toggleClasses.delete(c); return on; },
+    contains(c) { return toggleClasses.has(c); },
+  };
+  NAV_MORE_IDS.forEach(id => {
+    ctx.navBtns[id].closest = (sel) => (sel === '#nav-more-items' ? wrap : null);
+  });
+  // Start from the page's real initial state: closed.
+  ctx.sandbox.setNavMoreOpen(false);
+  return Object.assign(ctx, { wrap, toggle, toggleClasses });
+}
+
+test('index.html sidebar order: the 5 top items, then one More toggle wrapping the other 9 in their original order, then Data & Settings outside More; More starts closed', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  const navStart = html.indexOf('<div class="sidebar-nav">');
+  const navEnd = html.indexOf('<div class="sidebar-footer">');
+  const nav = html.slice(navStart, navEnd);
+  const allIds = Array.from(nav.matchAll(/class="nav-btn[^"]*"[^>]*\sid="([^"]+)"/g)).map(m => m[1]);
+  assert.deepStrictEqual(allIds, NAV_TOP_IDS.concat(NAV_MORE_IDS, ['nav-admin']), 'every nav-btn id must be present, in this exact order');
+
+  const wrapOpenMatch = nav.match(/<div class="nav-more-items" id="nav-more-items"([^>]*)>/);
+  assert.ok(wrapOpenMatch, 'the More wrapper must exist');
+  assert.ok(/\shidden\b/.test(wrapOpenMatch[1]), 'the More wrapper must start hidden (closed by default)');
+  assert.strictEqual((nav.match(/id="nav-more-toggle"/g) || []).length, 1, 'there must be exactly one More toggle');
+  assert.ok(!/id="nav-more-toggle"[^>]*class="nav-btn|class="nav-btn[^"]*"[^>]*id="nav-more-toggle"/.test(nav), 'the More toggle must not be a .nav-btn, so syncNavHighlight() never treats it as a nav item');
+  assert.ok(/id="nav-more-toggle"[^>]*aria-expanded="false"|aria-expanded="false"[^>]*id="nav-more-toggle"/.test(nav), 'the toggle must start with aria-expanded="false"');
+
+  // Contents of the wrapper: find its matching closing </div> by depth counting.
+  const wrapStart = nav.indexOf(wrapOpenMatch[0]);
+  let depth = 0, i = wrapStart, wrapEnd = -1;
+  const re = /<div\b|<\/div>/g;
+  re.lastIndex = wrapStart;
+  let m;
+  while ((m = re.exec(nav))) {
+    depth += m[0] === '</div>' ? -1 : 1;
+    if (depth === 0) { wrapEnd = m.index; break; }
+  }
+  assert.ok(wrapEnd > wrapStart, 'sanity: found the end of the More wrapper');
+  const inside = nav.slice(wrapStart, wrapEnd);
+  const insideIds = Array.from(inside.matchAll(/class="nav-btn[^"]*"[^>]*\sid="([^"]+)"/g)).map(m => m[1]);
+  assert.deepStrictEqual(insideIds, NAV_MORE_IDS, 'exactly the 9 less-used items, in their original order, must be inside More');
+  const toggleIdx = nav.indexOf('id="nav-more-toggle"');
+  NAV_TOP_IDS.forEach(id => assert.ok(nav.indexOf('id="' + id + '"') < toggleIdx, id + ' must sit above the More toggle'));
+  assert.ok(nav.indexOf('id="nav-admin"') > wrapEnd, 'Data & Settings must sit after (outside) the More wrapper');
+});
+
+test('showView() into any view inside More opens More and highlights only that view\'s button', () => {
+  for (const id of NAV_MORE_IDS) {
+    const view = id.replace(/^nav-/, '');
+    const { sandbox: nav, navBtns, wrap, toggle, toggleClasses } = makeNavMoreSandbox();
+    assert.strictEqual(wrap.hidden, true, 'sanity: More starts closed');
+    nav.showView(view);
+    assertOnlyActive(navBtns, id, `showView('${view}')`);
+    assert.strictEqual(wrap.hidden, false, `More must be open after showView('${view}')`);
+    assert.strictEqual(toggle.getAttribute('aria-expanded'), 'true', 'aria-expanded must say open');
+    assert.ok(toggleClasses.has('open'), 'toggle must carry .open');
+  }
+});
+
+test('showView() into a top item, Data & Settings, or student-detail leaves a closed More closed (and still highlights the right button)', () => {
+  const cases = { 'dashboard': 'nav-dashboard', 'students': 'nav-students', 'overview': 'nav-overview', 'bulk-assess': 'nav-bulk-assess', 'admin': 'nav-admin' };
+  for (const [view, id] of Object.entries(cases)) {
+    const { sandbox: nav, navBtns, wrap } = makeNavMoreSandbox();
+    nav.showView(view);
+    assertOnlyActive(navBtns, id, `showView('${view}')`);
+    assert.strictEqual(wrap.hidden, true, `More must stay closed for '${view}'`);
+  }
+  const { sandbox: nav, navBtns, wrap, getState } = makeNavMoreSandbox();
+  getState().students = [{ id: 's1', first_name: 'A', last_name: 'B', year_level: '3' }];
+  nav.openStudentDetail('s1');
+  assertOnlyActive(navBtns, 'nav-students', 'openStudentDetail');
+  assert.strictEqual(wrap.hidden, true, 'More must stay closed for student-detail');
+});
+
+test('the init() restore path (setCurrentView + syncNavHighlight, no showView) and openStubReview() both open More when the restored/target view is inside it', () => {
+  const a = makeNavMoreSandbox();
+  a.sandbox.setCurrentView('planner', { persist: false });
+  a.sandbox.syncNavHighlight();
+  assertOnlyActive(a.navBtns, 'nav-planner', 'restored planner');
+  assert.strictEqual(a.wrap.hidden, false, 'More must open on a restored inside-More view');
+
+  const b = makeNavMoreSandbox();
+  b.getState().instructionalComponents = [
+    { id: 'stub_1', homeDescriptorId: 'CD_1', ownerTier: 'teacher_stub', icReadinessStatus: 'draft', createdAt: '2026-01-01T00:00:00.000Z' },
+  ];
+  b.getState().curriculumCodes = [];
+  b.sandbox.openStubReview();
+  assertOnlyActive(b.navBtns, 'nav-curriculum', 'openStubReview');
+  assert.strictEqual(b.wrap.hidden, false, 'More must open when openStubReview lands on Curriculum Codes');
+});
+
+test('toggleNavMore() opens and closes More; moving to a top item does not auto-close a More the teacher opened', () => {
+  const { sandbox: nav, wrap, toggle } = makeNavMoreSandbox();
+  nav.toggleNavMore();
+  assert.strictEqual(wrap.hidden, false, 'first toggle opens');
+  assert.strictEqual(toggle.getAttribute('aria-expanded'), 'true');
+  nav.showView('dashboard');
+  assert.strictEqual(wrap.hidden, false, 'navigating to a top item must not close it');
+  nav.toggleNavMore();
+  assert.strictEqual(wrap.hidden, true, 'second toggle closes');
+  assert.strictEqual(toggle.getAttribute('aria-expanded'), 'false');
+});
+
 // ── Summary ─────────────────────────────────────────────────────────────────────
 (async () => {
   for (const { name, fn } of asyncTests) {

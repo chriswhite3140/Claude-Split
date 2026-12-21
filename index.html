@@ -40,40 +40,50 @@
         <span class="nav-icon">✦</span> Log Today
         <span id="daily-log-badge" style="display:none;position:absolute;right:10px;top:50%;transform:translateY(-50%);background:var(--gold);color:#0f1117;font-family:'DM Mono',monospace;font-size:var(--label-size);font-weight:700;padding:1px 5px;border-radius:8px">NEW</span>
       </button>
-      <!-- id must be nav-daily-log (not nav-daily-log-view) to match syncNavHighlight()'s
-           `nav-` + state.currentView lookup, which uses the view name 'daily-log' this
-           button's own showView() call passes — a mismatch here previously caused this
-           button and Log Today above (a non-view wizard launcher, not a real "view",
-           so its id doesn't need to match anything) to collide on nav-daily-log,
-           and the highlight lookup always found Log Today's button first. -->
-      <button class="nav-btn" onclick="showView('daily-log')" id="nav-daily-log">
-        <span class="nav-icon">◷</span> Session History
+      <!-- "More" group (v1.16.25): everything a teacher uses less often lives here,
+           closed by default. The toggle is deliberately NOT a .nav-btn, so
+           syncNavHighlight() never treats it as a nav item. syncNavHighlight() opens
+           this group whenever the current view's button is inside it, so the
+           highlighted item is never hidden. Button ids inside are unchanged. -->
+      <button type="button" class="nav-more-toggle" id="nav-more-toggle" data-action="toggleNavMore" aria-expanded="false" aria-controls="nav-more-items">
+        <span class="nav-more-label">More</span>
+        <span class="nav-more-chevron" aria-hidden="true">▸</span>
       </button>
-      <button class="nav-btn" onclick="showView('unit-plans')" id="nav-unit-plans">
-        <span class="nav-icon">▥</span> Unit Plans
-      </button>
-      <button class="nav-btn" onclick="showView('planner')" id="nav-planner">
-        <span class="nav-icon">▤</span> Weekly Planner
-      </button>
-      <button class="nav-btn" onclick="showView('coverage')" id="nav-coverage">
-        <span class="nav-icon">⬡</span> Coverage Gaps
-      </button>
-      <button class="nav-btn" onclick="showView('standards-judgments')" id="nav-standards-judgments">
-        <span class="nav-icon">◈</span> Standards Judgments
-      </button>
-      <button class="nav-btn" onclick="showView('progression-placement')" id="nav-progression-placement">
-        <span class="nav-icon">⟡</span> Progression Placement
-      </button>
-      <div class="nav-section">Browse Data</div>
-      <button class="nav-btn" onclick="showView('curriculum')" id="nav-curriculum" style="position:relative">
-        <span class="nav-icon">≡</span> Curriculum Codes
-      </button>
-      <button class="nav-btn" onclick="showView('standards')" id="nav-standards">
-        <span class="nav-icon">◇</span> Standards
-      </button>
-      <button class="nav-btn" onclick="showView('progressions')" id="nav-progressions">
-        <span class="nav-icon">⟡</span> Progressions
-      </button>
+      <div class="nav-more-items" id="nav-more-items" hidden>
+        <!-- id must be nav-daily-log (not nav-daily-log-view) to match syncNavHighlight()'s
+             `nav-` + state.currentView lookup, which uses the view name 'daily-log' this
+             button's own showView() call passes — a mismatch here previously caused this
+             button and Log Today above (a non-view wizard launcher, not a real "view",
+             so its id doesn't need to match anything) to collide on nav-daily-log,
+             and the highlight lookup always found Log Today's button first. -->
+        <button class="nav-btn" onclick="showView('daily-log')" id="nav-daily-log">
+          <span class="nav-icon">◷</span> Session History
+        </button>
+        <button class="nav-btn" onclick="showView('unit-plans')" id="nav-unit-plans">
+          <span class="nav-icon">▥</span> Unit Plans
+        </button>
+        <button class="nav-btn" onclick="showView('planner')" id="nav-planner">
+          <span class="nav-icon">▤</span> Weekly Planner
+        </button>
+        <button class="nav-btn" onclick="showView('coverage')" id="nav-coverage">
+          <span class="nav-icon">⬡</span> Coverage Gaps
+        </button>
+        <button class="nav-btn" onclick="showView('standards-judgments')" id="nav-standards-judgments">
+          <span class="nav-icon">◈</span> Standards Judgments
+        </button>
+        <button class="nav-btn" onclick="showView('progression-placement')" id="nav-progression-placement">
+          <span class="nav-icon">⟡</span> Progression Placement
+        </button>
+        <button class="nav-btn" onclick="showView('curriculum')" id="nav-curriculum" style="position:relative">
+          <span class="nav-icon">≡</span> Curriculum Codes
+        </button>
+        <button class="nav-btn" onclick="showView('standards')" id="nav-standards">
+          <span class="nav-icon">◇</span> Standards
+        </button>
+        <button class="nav-btn" onclick="showView('progressions')" id="nav-progressions">
+          <span class="nav-icon">⟡</span> Progressions
+        </button>
+      </div>
       <div class="nav-section">Admin</div>
       <button class="nav-btn" onclick="showView('admin')" id="nav-admin">
         <span class="nav-icon">⚙</span> Data &amp; Settings
