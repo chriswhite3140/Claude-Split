@@ -10,6 +10,13 @@
  * Repo:   https://github.com/chriswhite3140/class-tracker-split
  * Live:   https://chriswhite3140.github.io/class-tracker-split
  *
+ * v1.16.25 - Simpler sidebar. The teacher uses 5 of the 15 menu items day to day, so
+ *   only Dashboard, Students, Class Overview, Bulk Assess and Log Today show at the
+ *   top. Every other item (Session History through Progressions, same order) sits
+ *   inside one collapsible "More" group, closed by default. Data & Settings stays
+ *   visible below it. No screen or render function removed or changed, and every
+ *   nav button id is unchanged. syncNavHighlight() now opens More whenever the
+ *   current view's button is inside it, so the highlight is never hidden.
  * v1.16.16 - Show a clear, safe message when the app password does not match Google,
  *   instead of showing an empty class; draft IC saves now report a failed Sheets save
  *   instead of claiming it worked.
@@ -753,7 +760,7 @@ if (TEST_MODE_ACTIVE) {
   })();
 }
 
-const APP_VERSION = '1.16.24';
+const APP_VERSION = '1.16.25';
 // Cache version is tied to APP_VERSION so any version bump auto-invalidates the CSV cache.
 const CSV_CACHE_VERSION = APP_VERSION;
 const LESSON_PLANS_STORAGE_KEY = 'ct_planner_lessons_v2';
@@ -1875,6 +1882,32 @@ function syncNavHighlight() {
   const navView = state.currentView === 'student-detail' ? 'students' : state.currentView;
   const nb = document.getElementById('nav-' + navView);
   if (nb) nb.classList.add('active');
+  // v1.16.25: less-used items live inside the collapsible "More" group (closed by
+  // default). If the highlighted button is inside it, open the group so the teacher
+  // can see where they are (e.g. after reaching Coverage Gaps from a link on another
+  // screen). Every view change already funnels through here, so this runs on every
+  // view change. It only ever opens the group, never closes it, so a teacher who
+  // opened More by hand keeps it open while moving between the top items.
+  if (nb && typeof nb.closest === 'function' && nb.closest('#nav-more-items')) {
+    setNavMoreOpen(true);
+  }
+}
+
+// Opens or closes the sidebar "More" group (v1.16.25). Uses the hidden attribute on
+// the wrapper (CSS hides it at every width) plus aria-expanded on the toggle.
+function setNavMoreOpen(open) {
+  const wrap = document.getElementById('nav-more-items');
+  const toggle = document.getElementById('nav-more-toggle');
+  if (wrap) wrap.hidden = !open;
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    toggle.classList.toggle('open', !!open);
+  }
+}
+
+function toggleNavMore() {
+  const wrap = document.getElementById('nav-more-items');
+  setNavMoreOpen(!!(wrap && wrap.hidden));
 }
 
 function showView(v) {
@@ -7687,6 +7720,10 @@ document.addEventListener('click', function(e) {
     const act = actionEl.dataset.action;
     if (act === 'openStudentDetail' && actionEl.dataset.studentId) {
       openStudentDetail(actionEl.dataset.studentId);
+      return;
+    }
+    if (act === 'toggleNavMore') {
+      toggleNavMore();
       return;
     }
   }
