@@ -146,6 +146,15 @@ body {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  /* v1.16.27: index.html now sets viewport-fit=cover, so on iPhone the page can extend
+     under the notch, status bar and rounded corners. These insets keep the page
+     content (the banners and .app, which all sit inside body) clear of them at every
+     width, including iPhone landscape (wider than 768px, desktop sidebar). Browsers
+     without a notch report 0 for every env(safe-area-inset-*), so desktop is
+     unchanged. Fixed-position overlays are not inside this padding. */
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
 }
 
 body[data-text-size="large"] {
@@ -700,6 +709,26 @@ body[data-text-size="large"] {
 }
 
 @keyframes fadeIn { from{opacity:0} to{opacity:1} }
+
+/* v1.16.27: safe areas for fixed overlays. viewport-fit=cover (index.html) lets fixed
+   elements reach under the iPhone notch, status bar and home indicator, and body's
+   safe-area padding does not apply to them. Padding these containers keeps every
+   dialog, its close button and its save/back footer inside the safe area: the modals
+   (.modal-overlay, 7 of them), the Log Today wizard (#dl-overlay), Create Draft IC
+   (#stub-ic-overlay), and the code detail side panel (#code-detail-panel). None of
+   these sets padding today (not in CSS, not in app.js's inline styles), and every
+   env(safe-area-inset-*) is 0 on desktop browsers, so desktop is unchanged. */
+.modal-overlay,
+#dl-overlay,
+#stub-ic-overlay {
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+           env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+#code-detail-panel {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
 
 .modal {
   background: var(--surface);
@@ -3199,7 +3228,9 @@ body[data-text-size="large"] {
 /* Mobile (< 768px) — sidebar shows only the app name; navigation moves to the
    bottom bar (v1.16.26), full-width main */
 @media (max-width: 767px) {
-  :root { --mbar-height: 56px; }
+  /* v1.16.27: bottom-bar button height, not counting the iPhone safe area. The bar,
+     More panel, .main padding and toasts all read this one value. */
+  :root { --mbar-height: 64px; }
   .app { flex-direction: column; }
 
   .sidebar {
@@ -3259,16 +3290,20 @@ body[data-text-size="large"] {
     background: none;
     color: var(--text-muted);
     font-family: 'Instrument Sans', sans-serif;
-    font-size: 10px;
+    font-size: 12px;
     line-height: 1.1;
     cursor: pointer;
   }
-  .mbar-icon { font-size: 18px; line-height: 1; }
+  .mbar-icon { font-size: 22px; line-height: 1; }
+  /* v1.16.27: labels stay on one line and are never cut off. On narrow phones the
+     letter spacing tightens instead. The widest label, "Dashboard", rendered about
+     60.5px wide at 12px in headless Chromium (9 letters), and each button has
+     (100vw / 6 - 4px) for text. So spacing per letter = (100vw / 6 - 4px - 60.5px) / 9,
+     which is 100vw / 54 - 7.17px; 7.25px leaves a little margin. Capped between -1.4px
+     (enough down to 320px wide) and 0 (normal spacing, about 392px and wider). */
   .mbar-label {
-    max-width: 100%;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    letter-spacing: clamp(-1.4px, calc(100vw / 54 - 7.25px), 0px);
   }
   .mbar-btn.active { background: var(--status-info-bg); color: var(--status-info-text); }
   .mbar-btn.open { color: var(--text); }
@@ -3303,14 +3338,14 @@ body[data-text-size="large"] {
     display: flex;
     align-items: center;
     gap: 12px;
-    min-height: 48px;
+    min-height: 52px;
     width: 100%;
     padding: 0 18px;
     border: none;
     background: none;
     color: var(--text);
     font-family: 'Instrument Sans', sans-serif;
-    font-size: 14px;
+    font-size: 16px;
     text-align: left;
     cursor: pointer;
   }
@@ -3377,22 +3412,29 @@ body[data-text-size="large"] {
      the bar never covers the end of a page. */
   .main { padding-bottom: calc(var(--mbar-height) + env(safe-area-inset-bottom, 0px)); }
 
-  /* Daily log wizard — full screen on mobile */
+  /* Daily log wizard — full screen on mobile. v1.16.27: 100% of the overlay's padded
+     area instead of 100vw/100vh, so its header and its back/next/save footer stay
+     inside the iPhone safe area (see the overlay safe-area padding above). On phones
+     without insets the padding is 0 and this is the same size as before. */
   #dl-overlay > div {
-    width: 100vw !important;
-    max-width: 100vw !important;
-    max-height: 100vh !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 100% !important;
     border-radius: 0 !important;
-    height: 100vh;
+    height: 100%;
   }
 
-  /* Modals — full screen on mobile */
+  /* Modals — full screen on mobile. v1.16.27: 100% of the padded overlay, same reason. */
   .modal {
-    width: 100vw !important;
-    max-width: 100vw !important;
+    width: 100% !important;
+    max-width: 100% !important;
     border-radius: 0 !important;
-    max-height: 100vh !important;
+    max-height: 100% !important;
   }
+
+  /* Create Draft IC dialog (inline max-height: 90vh): never taller than the padded
+     overlay, so its close button and footer stay inside the safe area. */
+  #stub-ic-overlay > div { max-height: min(90vh, 100%) !important; }
 
   /* Stats row — 2 columns on mobile */
   .stats-row { grid-template-columns: repeat(2, 1fr) !important; }

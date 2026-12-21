@@ -10,6 +10,18 @@
  * Repo:   https://github.com/chriswhite3140/class-tracker-split
  * Live:   https://chriswhite3140.github.io/class-tracker-split
  *
+ * v1.16.27 - Phone bottom bar easier to read, and clear of the iPhone home indicator.
+ *   index.html's viewport tag now has viewport-fit=cover, so the existing
+ *   env(safe-area-inset-bottom) padding works and the bar sits above the home
+ *   indicator. body gets top/left/right safe-area padding at all widths so nothing
+ *   goes under the notch (0 on desktop browsers, so desktop is unchanged). On phones
+ *   the bar is 64px tall with 22px icons and 12px labels (tighter letter spacing on
+ *   narrow screens instead of cutting labels off), and More panel items are 16px text,
+ *   52px tall. The fixed overlays (all .modal-overlay modals, the Log Today wizard,
+ *   Create Draft IC, the code detail side panel) also get safe-area padding, and on
+ *   phones the full-screen wizard and modals fill that padded area instead of
+ *   100vw/100vh, so no close, back or save button sits under the status bar or home
+ *   indicator. CSS and index.html only, no behaviour change.
  * v1.16.26 - Phone bottom bar. Under 768px the sidebar strip showed one full-width
  *   menu button at a time, so it was hard to move around on a phone. Below 768px the
  *   sidebar now shows only the ClassTracker name, and a bar fixed to the bottom of the
@@ -768,7 +780,7 @@ if (TEST_MODE_ACTIVE) {
   })();
 }
 
-const APP_VERSION = '1.16.26';
+const APP_VERSION = '1.16.27';
 // Cache version is tied to APP_VERSION so any version bump auto-invalidates the CSV cache.
 const CSV_CACHE_VERSION = APP_VERSION;
 const LESSON_PLANS_STORAGE_KEY = 'ct_planner_lessons_v2';

@@ -6118,6 +6118,55 @@ test('styles.css: the bottom bar is hidden outside the phone media query, shown 
   assert.ok(!/\.mbar[^{]*\{[^}]*display: (flex|block)/.test(outside), 'no rule outside the phone block may show the bar');
 });
 
+test('v1.16.27: viewport-fit=cover is set, body has top/left/right safe-area padding, and the phone bar is 64px with every bar-height consumer reading the same --mbar-height plus the bottom safe area', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+  assert.ok(/<meta name="viewport" content="[^"]*viewport-fit=cover[^"]*">/.test(html), 'viewport meta must include viewport-fit=cover');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
+  const bodyRule = css.match(/\nbody \{[^}]*\}/)[0];
+  ['top', 'left', 'right'].forEach(side =>
+    assert.ok(bodyRule.includes('padding-' + side + ': env(safe-area-inset-' + side + ', 0px);'), 'body padding-' + side));
+  const mobileBlock = css.match(/@media \(max-width: 767px\) \{[\s\S]*?\n\}/)[0];
+  assert.ok(/:root \{ --mbar-height: 64px; \}/.test(mobileBlock), 'bar height 64px');
+  assert.ok(/\.mbar-btn \{[^}]*min-height: var\(--mbar-height\);[^}]*font-size: 12px;/.test(mobileBlock), 'buttons use --mbar-height, labels 12px');
+  assert.ok(/\.mbar-icon \{ font-size: 22px;/.test(mobileBlock), 'icons 22px');
+  assert.ok(/\.mbar-label \{[^}]*white-space: nowrap;[^}]*letter-spacing:/.test(mobileBlock), 'labels one line, letter spacing shrinks');
+  assert.ok(!/\.mbar-label \{[^}]*text-overflow/.test(mobileBlock), 'labels are never cut off with an ellipsis');
+  assert.ok(/\.mbar-more-item \{[^}]*min-height: 52px;[^}]*font-size: 16px;/.test(mobileBlock), 'More items 16px, 52px tall');
+  assert.ok(/\.mbar \{[^}]*padding-bottom: env\(safe-area-inset-bottom, 0px\);/.test(mobileBlock), 'bar keeps bottom safe area');
+  ['\\.mbar-more-panel \\{[^}]*bottom: calc\\(var\\(--mbar-height\\) \\+ env\\(safe-area-inset-bottom, 0px\\)\\);',
+   '\\.main \\{ padding-bottom: calc\\(var\\(--mbar-height\\) \\+ env\\(safe-area-inset-bottom, 0px\\)\\); \\}',
+   '\\.toast-wrap \\{ bottom: calc\\(var\\(--mbar-height\\) \\+ env\\(safe-area-inset-bottom, 0px\\) \\+ 12px\\);']
+    .forEach(src => assert.ok(new RegExp(src).test(mobileBlock), 'consumer: ' + src));
+  assert.strictEqual((css.match(/--mbar-height:/g) || []).length, 1, '--mbar-height is defined in exactly one place');
+});
+
+test('v1.16.27: every fixed overlay with buttons gets all four safe-area insets, and on phones the full-screen wizard and modals fill the padded area instead of 100vw/100vh', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
+  const overlayRule = css.match(/\.modal-overlay,\s*#dl-overlay,\s*#stub-ic-overlay \{([^}]*)\}/);
+  assert.ok(overlayRule, 'one rule pads .modal-overlay, #dl-overlay and #stub-ic-overlay');
+  ['top', 'right', 'bottom', 'left'].forEach(side =>
+    assert.ok(overlayRule[1].includes('env(safe-area-inset-' + side + ', 0px)'), 'overlay inset ' + side));
+  const panelRule = css.match(/#code-detail-panel \{([^}]*)\}/)[1];
+  ['top', 'right', 'bottom'].forEach(side =>
+    assert.ok(panelRule.includes('padding-' + side + ': env(safe-area-inset-' + side + ', 0px);'), 'side panel inset ' + side));
+  const mobileBlock = css.match(/@media \(max-width: 767px\) \{[\s\S]*?\n\}/)[0];
+  const dl = mobileBlock.match(/#dl-overlay > div \{([^}]*)\}/)[1];
+  const modal = mobileBlock.match(/\n  \.modal \{([^}]*)\}/)[1];
+  [dl, modal].forEach(r => {
+    assert.ok(!/100vh|100vw/.test(r), 'full-screen boxes must not use 100vh/100vw (they would ignore the overlay padding)');
+    assert.ok(/max-height: 100% !important;/.test(r) && /width: 100% !important;/.test(r), 'full-screen boxes fill the padded overlay');
+  });
+  assert.ok(/height: 100%;/.test(dl), 'wizard fills the padded height');
+  assert.ok(/#stub-ic-overlay > div \{ max-height: min\(90vh, 100%\) !important; \}/.test(mobileBlock), 'Create Draft IC capped to the padded overlay');
+  // app.js must not set padding inline on these containers, or the CSS padding would lose.
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
+  for (const id of ['dl-overlay', 'stub-ic-overlay', 'code-detail-panel']) {
+    const m = appSrc.match(new RegExp("\\.id = '" + id + "';\\s*\\n\\s*\\w+\\.style\\.cssText = '([^']*)'"));
+    assert.ok(m, 'found inline style for #' + id);
+    assert.ok(!/padding/.test(m[1]), '#' + id + ' inline style must not set padding');
+  }
+});
+
 // ── Summary ─────────────────────────────────────────────────────────────────────
 (async () => {
   for (const { name, fn } of asyncTests) {
