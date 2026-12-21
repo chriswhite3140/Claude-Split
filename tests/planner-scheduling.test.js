@@ -97,7 +97,8 @@ vm.runInContext(
   // vm context object, so PLANNER_GLOSSARY etc. aren't reachable as GLOSSARY.PLANNER_GLOSSARY
   // — expose them explicitly, same convention as __getState/__getDlState above.
   ';globalThis.__getGlossary = function(){ return { PLANNER_GLOSSARY, PLANNER_CONFIDENCE_GLOSSARY, PLANNER_STATUS_GLOSSARY, UNIT_TEACHING_STATUSES }; };\n' +
-  ';globalThis.__getPlannerSubjectConstants = function(){ return { PLANNER_SUBJECTS, BANDED_SUBJECTS }; };\n',
+  ';globalThis.__getPlannerSubjectConstants = function(){ return { PLANNER_SUBJECTS, BANDED_SUBJECTS }; };\n' +
+  ';globalThis.__getCdFilters = function(){ return cdFilters; };\n',
   sandbox,
   { filename: 'app.js' }
 );
@@ -6165,6 +6166,145 @@ test('v1.16.27: every fixed overlay with buttons gets all four safe-area insets,
     assert.ok(m, 'found inline style for #' + id);
     assert.ok(!/padding/.test(m[1]), '#' + id + ' inline style must not set padding');
   }
+});
+
+// ── Dashboard collapsible learning areas (v1.16.28) ─────────────────────────────
+console.log('Dashboard collapsible learning areas');
+
+test('orderDashboardSubjects: no-data subjects go last, order kept within each group', () => {
+  const rows = [
+    { subj: 'English', hasData: false },
+    { subj: 'Mathematics', hasData: true },
+    { subj: 'Science', hasData: false },
+    { subj: 'HASS', hasData: true },
+    { subj: 'HPE', hasData: false },
+    { subj: 'Music', hasData: true },
+  ];
+  eqJson(sandbox.orderDashboardSubjects(rows).map(r => r.subj),
+    ['Mathematics', 'HASS', 'Music', 'English', 'Science', 'HPE']);
+});
+
+test('orderDashboardSubjects: all-data and all-no-data lists keep their order; input not mutated', () => {
+  const allData = [{ subj: 'A', hasData: true }, { subj: 'B', hasData: true }, { subj: 'C', hasData: true }];
+  const noData = [{ subj: 'A', hasData: false }, { subj: 'B', hasData: false }];
+  eqJson(sandbox.orderDashboardSubjects(allData).map(r => r.subj), ['A', 'B', 'C']);
+  eqJson(sandbox.orderDashboardSubjects(noData).map(r => r.subj), ['A', 'B']);
+  const mixed = [{ subj: 'X', hasData: false }, { subj: 'Y', hasData: true }];
+  sandbox.orderDashboardSubjects(mixed);
+  eqJson(mixed.map(r => r.subj), ['X', 'Y']);
+  eqJson(sandbox.orderDashboardSubjects([]), []);
+});
+
+// Fixture: 4 subjects in subjectOrder order. English and Science have nothing taught
+// ("No data"); Mathematics 1 of 2 taught; HASS 1 of 1 taught.
+function renderDashboardFixture() {
+  const st = getState();
+  st.students = [];
+  st.progress = [];
+  st.curriculumCodes = [
+    { Code: 'EN1', Subject: 'English', 'Year Level': 'Year 3', Strand: 'Language' },
+    { Code: 'MA1', Subject: 'Mathematics', 'Year Level': 'Year 3', Strand: 'Number' },
+    { Code: 'MA2', Subject: 'Mathematics', 'Year Level': 'Year 3', Strand: 'Algebra' },
+    { Code: 'SC1', Subject: 'Science', 'Year Level': 'Year 3', Strand: 'Biology' },
+    { Code: 'HS1', Subject: 'HASS', 'Year Level': 'Year 3', Strand: 'History' },
+  ];
+  st.taughtLog = [{ code: 'MA1' }, { code: 'HS1' }];
+  const main = { innerHTML: '' };
+  sandbox.renderDashboard(main);
+  return main.innerHTML;
+}
+
+test('renderDashboard: subjects with data first, then No data, subjectOrder kept within each', () => {
+  const html = renderDashboardFixture();
+  const names = [...html.matchAll(/<span class="dash-subj-name">([^<]*)<\/span>/g)].map(m => m[1]);
+  eqJson(names, ['Mathematics', 'HASS', 'English', 'Science']);
+});
+
+test('renderDashboard: rows closed by default, real button with aria-expanded, new heading', () => {
+  const html = renderDashboardFixture();
+  assert.ok(html.includes('Learning Areas · tap a subject for detail'));
+  assert.ok(!html.includes('click to browse codes'));
+  const heads = [...html.matchAll(/<button type="button" class="dash-subj-head"[^>]*>/g)].map(m => m[0]);
+  assert.strictEqual(heads.length, 4);
+  heads.forEach(h => {
+    assert.ok(h.includes('aria-expanded="false"'));
+    assert.ok(h.includes('data-action="toggleDashSubject"'));
+    const id = extractAttr(h, 'aria-controls');
+    assert.ok(html.includes('class="dash-subj-body" id="' + id + '" hidden'), 'body ' + id + ' starts hidden');
+  });
+  // The old whole-card click handler is gone.
+  assert.ok(!/class="card" style="cursor:pointer" onclick="cdFilters/.test(html));
+});
+
+test('renderDashboard: closed row and open body show the same numbers', () => {
+  const html = renderDashboardFixture();
+  const rows = html.split('<div class="dash-subj">').slice(1);
+  const bySubj = {};
+  rows.forEach(r => { bySubj[r.match(/dash-subj-name">([^<]*)</)[1]] = r; });
+  // Mathematics: 1 of 2 taught → 50%, "1 not taught", body 1/2 and the View gaps line.
+  const ma = bySubj.Mathematics;
+  assert.ok(/dash-subj-pct"[^>]*>50%/.test(ma));
+  assert.ok(ma.includes('width:50%;background'));
+  assert.ok(ma.includes('<span class="dash-subj-status">1 not taught</span>'));
+  assert.ok(ma.includes('>1/2</div>'));
+  assert.ok(ma.includes('⚠ 1 code not yet taught'));
+  // HASS: all taught → 100%, "0 not taught", body "All codes taught".
+  const hs = bySubj.HASS;
+  assert.ok(/dash-subj-pct"[^>]*>100%/.test(hs));
+  assert.ok(hs.includes('<span class="dash-subj-status">0 not taught</span>'));
+  assert.ok(hs.includes('✓ All codes taught'));
+  // English: nothing taught → "No data", body 0/1 and View gaps still offered.
+  const en = bySubj.English;
+  assert.ok(en.includes('<span class="dash-subj-status">No data</span>'));
+  assert.ok(en.includes('>0/1</div>'));
+  assert.ok(en.includes("state.coverageFilter={subject:'English',year:'all',strand:'all',mode:'not-taught'};showView('coverage')"));
+});
+
+test('renderDashboard: View gaps and Browse codes sit outside the row button', () => {
+  const html = renderDashboardFixture();
+  const rows = html.split('<div class="dash-subj">').slice(1);
+  rows.forEach(r => {
+    const btnEnd = r.indexOf('</button>');
+    const gaps = r.indexOf('View gaps');
+    const browse = r.indexOf('data-action="dashBrowseCodes"');
+    assert.ok(browse > btnEnd, 'Browse codes is after the header button');
+    if (gaps !== -1) assert.ok(gaps > btnEnd, 'View gaps is after the header button');
+  });
+  assert.ok(html.includes('data-action="dashBrowseCodes" data-subject="Mathematics"'));
+});
+
+test('toggleDashSubject opens then closes one row and sets aria-expanded', () => {
+  const attrs = {};
+  const classes = new Set();
+  const body = { hidden: true };
+  const row = {
+    querySelector: (sel) => (sel === '.dash-subj-body' ? body : null),
+    classList: { toggle(c, on) { if (on) classes.add(c); else classes.delete(c); } },
+  };
+  const btn = {
+    closest: (sel) => (sel === '.dash-subj' ? row : null),
+    setAttribute(k, v) { attrs[k] = v; },
+  };
+  sandbox.toggleDashSubject(btn);
+  assert.strictEqual(body.hidden, false);
+  assert.strictEqual(attrs['aria-expanded'], 'true');
+  assert.ok(classes.has('open'));
+  sandbox.toggleDashSubject(btn);
+  assert.strictEqual(body.hidden, true);
+  assert.strictEqual(attrs['aria-expanded'], 'false');
+  assert.ok(!classes.has('open'));
+});
+
+test('dashBrowseCodes sets the same filters and view as the old card click', () => {
+  const cd = sandbox.__getCdFilters();
+  cd.subject = 'English'; cd.year = 'Year 3'; cd.strand = 'Language'; cd.search = 'keep';
+  getState().currentView = 'dashboard';
+  sandbox.dashBrowseCodes('Mathematics');
+  assert.strictEqual(cd.subject, 'Mathematics');
+  assert.strictEqual(cd.year, 'all');
+  assert.strictEqual(cd.strand, 'all');
+  assert.strictEqual(cd.search, 'keep', 'old click left search alone');
+  assert.strictEqual(getState().currentView, 'curriculum');
 });
 
 // ── Summary ─────────────────────────────────────────────────────────────────────

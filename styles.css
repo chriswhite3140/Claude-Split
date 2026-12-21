@@ -385,6 +385,58 @@ body[data-text-size="large"] {
   overflow: hidden;
 }
 
+/* v1.16.28: Dashboard learning areas as collapsible rows (closed by default). */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+.dash-subj-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 20px; }
+.dash-subj {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.dash-subj-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+  width: 100%; min-height: 48px; padding: 8px 14px;
+  background: transparent; border: 0; color: var(--text);
+  font: inherit; text-align: left; cursor: pointer;
+}
+.dash-subj-head:hover { background: var(--surface-alt); }
+.dash-subj-head:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.dash-subj-icon {
+  width: 28px; height: 28px; border-radius: 7px; flex-shrink: 0;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 14px;
+}
+.dash-subj-name {
+  flex: 1 1 110px; min-width: 0; font-size: 13px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dash-subj-meta { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; margin-left: auto; }
+.dash-subj-pct {
+  font-family: 'DM Mono', monospace; font-size: 11px; font-weight: 700;
+  min-width: 34px; text-align: right;
+}
+.dash-subj-bar {
+  display: inline-block; width: 64px; height: 4px; border-radius: 2px;
+  background: var(--surface-alt); overflow: hidden;
+}
+.dash-subj-bar > span { display: block; height: 100%; border-radius: 2px; }
+.dash-subj-status { font-size: 10px; color: var(--text3); min-width: 64px; white-space: nowrap; }
+.dash-subj-chevron {
+  font-size: 11px; color: var(--text3); flex-shrink: 0;
+  transition: transform 0.15s;
+}
+.dash-subj.open .dash-subj-chevron { transform: rotate(90deg); }
+.dash-subj-body { padding: 10px 16px 12px; border-top: 1px solid var(--border); }
+.dash-subj-body[hidden] { display: none; }
+.dash-subj-link {
+  margin-top: 6px; padding: 6px 0; background: none; border: 0;
+  font: inherit; font-size: 11px; color: var(--blue); cursor: pointer; text-decoration: underline;
+}
+.dash-subj-link:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
 .card + .card { margin-top: var(--space-4); }
 
 .card-head {
@@ -3228,6 +3280,13 @@ body[data-text-size="large"] {
 /* Mobile (< 768px) — sidebar shows only the app name; navigation moves to the
    bottom bar (v1.16.26), full-width main */
 @media (max-width: 767px) {
+  /* v1.16.28: Dashboard learning-area rows fit on one line on most phones. */
+  .dash-subj-head { gap: 6px 8px; padding: 8px 10px; }
+  .dash-subj-name { flex-basis: 70px; }
+  .dash-subj-meta { gap: 6px; }
+  .dash-subj-pct { min-width: 30px; }
+  .dash-subj-bar { width: 36px; }
+  .dash-subj-status { min-width: 0; }
   /* v1.16.27: bottom-bar button height, not counting the iPhone safe area. The bar,
      More panel, .main padding and toasts all read this one value. */
   :root { --mbar-height: 64px; }
