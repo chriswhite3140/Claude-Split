@@ -3470,3 +3470,48 @@ body[data-text-size="large"] {
   @page { margin: 15mm; size: A4; }
 }
 .print-report { display: none; }
+
+/* v1.16.28: Dashboard learning areas as collapsible rows (renderDashboard). */
+.dash-subj-list { margin-bottom: 20px; }
+.dash-subj-row + .dash-subj-row { border-top: 1px solid var(--border); }
+.dash-subj-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px;
+  width: 100%; min-height: 48px; padding: 8px 14px;
+  background: none; border: 0; text-align: left; cursor: pointer;
+  font: inherit; color: var(--text);
+}
+.dash-subj-head:hover { background: var(--surface-alt); }
+.dash-subj-head:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.dash-subj-icon {
+  width: 28px; height: 28px; border-radius: 7px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center; font-size: 14px;
+}
+.dash-subj-name {
+  flex: 1 1 6em; min-width: 6em; font-size: 13px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dash-subj-stats { display: inline-flex; align-items: center; gap: 8px; flex: 0 0 auto; margin-left: auto; }
+.dash-subj-pct { font-family: 'DM Mono', monospace; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.dash-subj-minibar {
+  width: 40px; height: 4px; border-radius: 2px;
+  background: var(--border); overflow: hidden;
+}
+.dash-subj-minibar > span { display: block; height: 100%; border-radius: 2px; }
+.dash-subj-status { font-size: 11px; color: var(--text3); white-space: nowrap; }
+.dash-subj-status-gap { color: var(--rust); }
+.dash-subj-status-done { color: var(--green); }
+.dash-subj-chevron {
+  margin-left: 4px; width: 7px; height: 7px; flex-shrink: 0;
+  border-right: 2px solid var(--text3); border-bottom: 2px solid var(--text3);
+  transform: rotate(-45deg); transition: transform 0.15s;
+}
+.dash-subj-head[aria-expanded="true"] .dash-subj-chevron { transform: rotate(45deg); }
+.dash-subj-body { padding: 4px 16px 12px 52px; }
+.dash-subj-body[hidden] { display: none; }
+.dash-subj-browse {
+  margin-top: 6px; padding: 4px 0; background: none; border: 0; cursor: pointer;
+  font: inherit; font-size: 11px; color: var(--blue); text-decoration: underline;
+}
+@media (max-width: 767px) {
+  .dash-subj-body { padding-left: 16px; }
+}
