@@ -740,6 +740,43 @@ body[data-text-size="large"] {
   animation: slideUp 0.2s ease;
 }
 
+/* Password screen (app.js PASSWORD SCREEN). Opaque, above every modal and panel
+   (highest inline z-index there is 999) but below the Test Mode banner. It sits on top of
+   the page rather than replacing it, so typed work underneath is kept. */
+.password-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: var(--bg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow-y: auto;
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+           max(16px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+.password-screen-box { width: 440px; }
+.password-screen-text {
+  font-size: var(--helper-size);
+  color: var(--text-muted);
+  line-height: var(--base-line-height);
+  margin: 0 0 var(--space-3);
+}
+.password-screen-warning {
+  color: var(--status-warning-text);
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  border-radius: 6px;
+  padding: var(--space-2) var(--space-3);
+}
+.password-screen-message {
+  min-height: 1.4em;
+  margin: var(--space-2) 0;
+  font-size: var(--helper-size);
+  color: var(--status-danger-text);
+}
+.password-screen-btn { width: 100%; }
+
 @keyframes slideUp { from{transform:translateY(12px);opacity:0} to{transform:translateY(0);opacity:1} }
 
 .modal-head {
