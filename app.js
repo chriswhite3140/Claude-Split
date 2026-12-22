@@ -24,7 +24,8 @@
  *   screen opens on top of the page, so #main-content, open modals and typed text stay
  *   and the failed save shows its usual message. Unit plans and lessons are never touched.
  *   Data & Settings has "Forget password on this device" (removes only that key, then
- *   shows the screen). Sample data mode never asks; plain test mode asks, and its shim
+ *   reloads the page so no class data stays in memory or on screen; the first-time
+ *   screen then shows before any request). Sample data mode never asks; plain test mode asks, and its shim
  *   keeps the password in the test session only. Removed the placeholder-token startup
  *   check and the "Tell Chris to check the password" messages. apps-script/Code.gs unchanged.
  * v1.16.28 - Dashboard learning areas are collapsible rows, closed by default, so a phone
@@ -1351,10 +1352,6 @@ const PASSWORD_SCREEN_TEXT = {
     title: 'Enter the password again',
     intro: 'The password on this device does not work now. Type the new password. Your work on the screen is still here. Unit plans and lessons on this device are not changed.',
   },
-  forgotten: {
-    title: 'Password removed',
-    intro: 'This device does not keep the password now. Type it again to keep working, or close this tab.',
-  },
 };
 
 function passwordScreenHtml(reason) {
@@ -1467,14 +1464,17 @@ function acceptPassword(password) {
   }
 }
 
-// Data & Settings button. Removes only the password, then shows the password screen so
-// the class data cannot be used again on this device until the password is typed.
+// Data & Settings button. Removes only the password, then reloads the page. The reload
+// clears every piece of class data from memory and from the page, so nothing loaded with
+// the old password can still be reached (with a keyboard or otherwise). After the reload
+// init() finds no password and shows the first-time password screen before any request.
+// Not used when the server rejects a password during a save: that path keeps the page and
+// any typed work (see passwordRejectedByServer). In sample data mode the reload keeps the
+// same URL, so it stays in sample data mode and still never contacts the server.
 function forgetPasswordOnThisDevice() {
-  if (!confirm('Forget the password on this device? You will need to type it again to open your class data here. Your unit plans and lessons stay on this device.')) return;
+  if (!confirm('Forget the password on this device?\n\nThe app will close your class data and start again. Anything you have not saved will be lost. Save your work first.\n\nYou will need to type the password again to open your class data here. Your unit plans and lessons stay on this device.')) return;
   forgetAppPassword();
-  toast('The password is no longer kept on this device.', 'success');
-  // Sample data mode never uses a password, so there is nothing to type back in.
-  if (!SAMPLE_DATA_ACTIVE) showPasswordScreen('forgotten');
+  window.location.reload();
 }
 
 // ── BATCHED LOAD — single round trip for all Sheets data ──
@@ -11170,7 +11170,7 @@ function renderAdmin(main) {
         content: `
           <div style="padding:14px 18px">
             <div style="font-size:12.5px;color:var(--text3);margin-bottom:14px">
-              This device keeps the class password, so you do not type it each time. On a shared computer, remove it when you finish. This removes only the password. Your unit plans, lessons and settings stay on this device.
+              This device keeps the class password, so you do not type it each time. On a shared computer, remove it when you finish. This removes only the password, then starts the app again. Save your work first. Your unit plans, lessons and settings stay on this device.
             </div>
             <button class="btn" type="button" data-action="forgetPassword">Forget password on this device</button>
           </div>

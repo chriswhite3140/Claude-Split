@@ -6482,16 +6482,70 @@ testAsync('password: when the server rejects the password LATER (mid-session sav
   assert.strictEqual(modal.innerHTML, '<textarea>typed notes</textarea>', 'typed work still there to save again');
 });
 
-testAsync('password: "Forget password on this device" removes only the password and shows the password screen', async () => {
-  const sb = pwSandbox({ store: { [PW_KEY]: PW_GOOD, ct_unit_plans_v1: '[]', ct_planner_lessons_v2: '[]', ct_class_settings: '{"a":1}' } });
+testAsync('password: "Forget password on this device" removes ONLY the password from storage, then reloads the page (no overlay over still-loaded class data)', async () => {
+  const store = { [PW_KEY]: PW_GOOD, ct_unit_plans_v1: '[{"id":"u1"}]', ct_planner_lessons_v2: '[{"id":"l1"}]', ct_class_settings: '{"a":1}', ct_planner_last_drive_sync_v1: '2026-01-01T00:00:00.000Z' };
+  const sb = pwSandbox({ store });
   await pwFlush();
+  assert.strictEqual(sb.sandbox.__tmGetState().appReady, true, 'class data loaded before forgetting');
+  let reloads = 0;
+  let confirmText = '';
+  sb.sandbox.location.reload = () => { reloads++; };
+  sb.sandbox.confirm = (msg) => { confirmText = msg; return true; };
+  const requestsBefore = sb.fetchCalls.length;
+  // Start-up writes some keys of its own (view, caches), so compare with storage as it
+  // is right before Forget.
   const before = Object.assign({}, sb.backing);
+  assert.strictEqual(before[PW_KEY], PW_GOOD);
   sb.sandbox.forgetPasswordOnThisDevice();
-  assert.ok(!(PW_KEY in sb.backing), 'the password is removed');
-  Object.keys(before).filter(k => k !== PW_KEY).forEach(k => assert.strictEqual(sb.backing[k], before[k], 'other data kept: ' + k));
+  await pwFlush();
+  assert.ok(/not saved will be lost/.test(confirmText), 'the confirm warns that unsaved work will be lost: ' + confirmText);
+  assert.ok(!/token/i.test(confirmText), 'teacher-facing words say "password"');
+  assert.strictEqual(reloads, 1, 'the page reloads, clearing class data from memory and the page');
+  eqJson(Object.keys(sb.backing).sort(), Object.keys(before).filter(k => k !== PW_KEY).sort(), 'only the password key is removed');
+  Object.keys(before).filter(k => k !== PW_KEY).forEach(k => assert.strictEqual(sb.backing[k], before[k], 'other data unchanged: ' + k));
+  Object.keys(store).filter(k => k !== PW_KEY).forEach(k => assert.strictEqual(sb.backing[k], store[k], 'saved plans and settings unchanged: ' + k));
   assert.strictEqual(sb.sandbox.appPassword(), '', 'no password left in memory either');
-  assert.ok(sb.screen(), 'the password screen shows');
-  assert.ok(/Password removed/.test(sb.screen().innerHTML));
+  assert.strictEqual(sb.screen(), null, 'no password overlay is drawn over the loaded page');
+  assert.strictEqual(sb.fetchCalls.length, requestsBefore, 'forgetting sends nothing to the server');
+});
+
+testAsync('password: cancelling the "Forget password" confirm changes nothing and does not reload', async () => {
+  const sb = pwSandbox({ store: { [PW_KEY]: PW_GOOD } });
+  await pwFlush();
+  let reloads = 0;
+  sb.sandbox.location.reload = () => { reloads++; };
+  sb.sandbox.confirm = () => false;
+  sb.sandbox.forgetPasswordOnThisDevice();
+  assert.strictEqual(reloads, 0);
+  assert.strictEqual(sb.backing[PW_KEY], PW_GOOD);
+});
+
+testAsync('password: after "Forget password" the reloaded page shows the first-time password screen before any request', async () => {
+  const sb = pwSandbox({ store: { [PW_KEY]: PW_GOOD, ct_unit_plans_v1: '[]' } });
+  await pwFlush();
+  sb.sandbox.location.reload = () => {};
+  sb.sandbox.forgetPasswordOnThisDevice();
+  // Simulate the reload: a fresh page load on the same device storage.
+  const after = pwSandbox({ store: Object.assign({}, sb.backing) });
+  await pwFlush();
+  assert.ok(after.screen(), 'password screen shows');
+  assert.ok(/Enter the class password/.test(after.screen().innerHTML), 'the normal first-time wording');
+  assert.strictEqual(after.fetchCalls.length, 0, 'no request before a password is accepted');
+});
+
+testAsync('password: in sample data mode "Forget password" reloads without contacting the server', async () => {
+  const sb = pwSandbox({ locationSearch: '?testMode=1&sampleData=1' });
+  await pwFlush();
+  let reloads = 0;
+  sb.sandbox.location.reload = () => { reloads++; };
+  sb.sandbox.forgetPasswordOnThisDevice();
+  await pwFlush();
+  assert.strictEqual(reloads, 1);
+  assert.strictEqual(sb.apiBodies().length, 0, 'no request to the class-data server');
+});
+
+test('password: the "forgotten" screen text is gone (nothing uses it now)', () => {
+  assert.ok(!/forgotten/.test(appSrc), 'no forgotten screen variant left in app.js');
 });
 
 test('password: Data & Settings has a "Forget password on this device" button wired through the delegated data-action handler', () => {
