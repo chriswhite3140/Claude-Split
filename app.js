@@ -10,6 +10,24 @@
  * Repo:   https://github.com/chriswhite3140/class-tracker-split
  * Live:   https://chriswhite3140.github.io/class-tracker-split
  *
+ * v1.16.29 - Class password typed once per device, not written in app.js. The repo is
+ *   public, so the old hardcoded token constant was readable by anyone (the owner has already
+ *   changed it on the server). Now: with no password stored, init() shows a full-screen
+ *   password screen before ANY request (class data or curriculum CSVs). The typed password
+ *   is checked with the existing getStudents read action (raw fetch in
+ *   checkPasswordWithServer, a 7th raw fetch site, read-only) and stored in localStorage
+ *   (ct_app_password_v1) only after the server accepts it. Wrong password ("Unauthorized")
+ *   and no usable reply (offline, timeout, server error) show different messages. Every
+ *   request (apiCall, loadStubICsFromSheets, saveStubIC/promoteStubIC/deleteStubIC) now
+ *   sends appPassword(). An "Unauthorized" reply calls passwordRejectedByServer(): during
+ *   start-up the load loops in init() reopen the screen and load again; after start-up the
+ *   screen opens on top of the page, so #main-content, open modals and typed text stay
+ *   and the failed save shows its usual message. Unit plans and lessons are never touched.
+ *   Data & Settings has "Forget password on this device" (removes only that key, then
+ *   reloads the page so no class data stays in memory or on screen; the first-time
+ *   screen then shows before any request). Sample data mode never asks; plain test mode asks, and its shim
+ *   keeps the password in the test session only. Removed the placeholder-token startup
+ *   check and the "Tell Chris to check the password" messages. apps-script/Code.gs unchanged.
  * v1.16.28 - Dashboard learning areas are collapsible rows, closed by default, so a phone
  *   no longer scrolls past 12 big cards. A closed row shows icon, name, taught %, a thin
  *   bar and "<n> not taught" (or "✓ All taught"), or only "No data" (same 0% rule as the
@@ -788,7 +806,7 @@ if (TEST_MODE_ACTIVE) {
   })();
 }
 
-const APP_VERSION = '1.16.28';
+const APP_VERSION = '1.16.29';
 // Cache version is tied to APP_VERSION so any version bump auto-invalidates the CSV cache.
 const CSV_CACHE_VERSION = APP_VERSION;
 const LESSON_PLANS_STORAGE_KEY = 'ct_planner_lessons_v2';
@@ -1052,10 +1070,32 @@ function truncateWithTooltip(text, maxChars = 80, extraClass = '', focusable = f
 
 // ── CONFIG ──
 const API_URL = 'https://script.google.com/macros/s/AKfycbxjuzVDv1FP2_YWRvs4MV2R3vXL3Az971mRIbuIvnrTYm2wr5AnZjw4YFgmS8jeSZCp/exec';
-// Must match the AUTH_TOKEN Script Property in the live Apps Script project. This is
-// visible in page source because the app is static; it deters casual and automated access,
-// not a determined attacker.
-const AUTH_TOKEN = 'AS0fXwhwOh8nLjFX0erhuhrljVz3pivLjP1McGZT';
+// The class password is NOT stored in this file. The repo is public and the site is
+// static, so anything written here can be read by anyone. The teacher types the password
+// once per device on the password screen (see PASSWORD SCREEN below). It is checked with
+// the server first and only then kept in this device's localStorage under
+// APP_PASSWORD_STORAGE_KEY. Every request reads it through appPassword(). It must never be
+// put in a URL, a console message, an error message or the Drive backup payload.
+// In Test Mode the localStorage shim means a password typed there lives only in that
+// test session's shadow store; sample data mode never asks for one at all.
+const APP_PASSWORD_STORAGE_KEY = 'ct_app_password_v1';
+// Holds the accepted password for this page session too, so the app keeps working even
+// if the browser refuses the localStorage write (private mode, full storage).
+let appPasswordSession = '';
+function appPassword() {
+  if (appPasswordSession) return appPasswordSession;
+  try { return localStorage.getItem(APP_PASSWORD_STORAGE_KEY) || ''; } catch (e) { return ''; }
+}
+// Returns true if the password reached localStorage.
+function rememberAppPassword(password) {
+  appPasswordSession = password;
+  try { localStorage.setItem(APP_PASSWORD_STORAGE_KEY, password); return true; } catch (e) { return false; }
+}
+// Removes only the password. Unit plans, lessons, settings and every other key stay.
+function forgetAppPassword() {
+  appPasswordSession = '';
+  try { localStorage.removeItem(APP_PASSWORD_STORAGE_KEY); } catch (e) {}
+}
 const GITHUB_RAW = 'https://raw.githubusercontent.com/chriswhite3140/claude-split/main/data/';
 
 const CSV_FILES = {
@@ -1144,6 +1184,7 @@ let state = {
   selectedStudent: null,
   loading: true,
   authFailed: false,
+  appReady: false, // true once init() has loaded class data and drawn the first view
   syncing: false,
   detailSubjectFilter: null,
   studentSortBy: 'last_name', // 'last_name' | 'first_name'
@@ -1167,6 +1208,7 @@ let state = {
     assessmentScale: false,
     exportData: false,
     driveBackup: false,
+    devicePassword: false,
     dataStatus: false,
     sheetsSetup: false,
   },
@@ -1268,11 +1310,11 @@ async function apiCall(action, data = null, opts = {}) {
     const resp = await fetch(API_URL + '?action=' + action, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain' },
-      body: JSON.stringify({ action, ...(data || {}), token: AUTH_TOKEN })
+      body: JSON.stringify({ action, ...(data || {}), token: appPassword() })
     });
     const result = await resp.json();
     if (result && result.error === 'Unauthorized') {
-      state.authFailed = true;
+      passwordRejectedByServer();
       throw new Error('Unauthorized');
     }
     if (!quiet) setSyncing(false);
@@ -1281,6 +1323,158 @@ async function apiCall(action, data = null, opts = {}) {
     if (!quiet) { setSyncing(false); setError(); }
     throw err;
   }
+}
+
+// ════════════════════════════════════════════════════
+// ── PASSWORD SCREEN ──
+// The class password is typed here once per device (see appPassword() in CONFIG).
+// Shown by init() before any class data is requested when no password is stored, and
+// again whenever the server rejects the stored password. It is a separate full-screen
+// layer on document.body: it never replaces #main-content or removes #modal-overlay, so
+// anything already typed on screen is still there underneath when it closes.
+// ════════════════════════════════════════════════════
+let passwordScreenWaiters = [];
+let passwordCheckInFlight = false;
+
+// Called on every { error: 'Unauthorized' } reply. During init() the loader loops in
+// init() reopen the screen themselves; after that, this opens it straight away.
+function passwordRejectedByServer() {
+  state.authFailed = true;
+  if (state.appReady) showPasswordScreen('rejected');
+}
+
+const PASSWORD_SCREEN_TEXT = {
+  missing: {
+    title: 'Enter the class password',
+    intro: 'Type the class password to open your class data. This device keeps the password, so you only type it once here.',
+  },
+  rejected: {
+    title: 'Enter the password again',
+    intro: 'The password on this device does not work now. Type the new password. Your work on the screen is still here. Unit plans and lessons on this device are not changed.',
+  },
+};
+
+function passwordScreenHtml(reason) {
+  const text = PASSWORD_SCREEN_TEXT[reason] || PASSWORD_SCREEN_TEXT.missing;
+  return `
+    <div class="modal password-screen-box">
+      <div class="modal-head"><div class="modal-title" id="password-screen-title">${text.title}</div></div>
+      <div class="modal-body">
+        <p class="password-screen-text">${text.intro}</p>
+        <p class="password-screen-text password-screen-warning">Do not type the password on a shared computer. Anyone who uses this device later can open your class data. To remove it, go to Data &amp; Settings and choose "Forget password on this device".</p>
+        <form id="password-form" autocomplete="off" novalidate>
+          <label class="form-label" for="password-input">Password</label>
+          <input class="form-input" type="password" id="password-input" autocomplete="off" spellcheck="false">
+          <div id="password-message" class="password-screen-message" role="alert" aria-live="assertive"></div>
+          <button class="btn btn-primary password-screen-btn" type="submit" id="password-submit-btn">Open class data</button>
+        </form>
+      </div>
+    </div>`;
+}
+
+// Resolves when the server accepts a typed password. Several callers can wait on the
+// same open screen; it is only ever drawn once.
+function showPasswordScreen(reason) {
+  return new Promise(resolve => {
+    passwordScreenWaiters.push(resolve);
+    if (document.getElementById('password-screen')) return;
+    const screen = document.createElement('div');
+    screen.id = 'password-screen';
+    screen.className = 'password-screen';
+    screen.setAttribute('role', 'dialog');
+    screen.setAttribute('aria-modal', 'true');
+    screen.setAttribute('aria-labelledby', 'password-screen-title');
+    screen.innerHTML = passwordScreenHtml(reason);
+    document.body.appendChild(screen);
+    setTimeout(() => { const input = document.getElementById('password-input'); if (input) input.focus(); }, 30);
+  });
+}
+
+function setPasswordScreenMessage(message) {
+  const el = document.getElementById('password-message');
+  if (el) el.textContent = message;
+}
+
+// Checks a typed password with the server using getStudents, an existing read action.
+// Returns 'accepted', 'rejected' (the server said the password is wrong) or 'failed'
+// (no usable reply: offline, timeout, server error). Raw fetch, not apiCall(), so a
+// check never flips the sync indicator or calls passwordRejectedByServer(). Never logs
+// or returns the password.
+async function checkPasswordWithServer(candidate) {
+  if (SAMPLE_DATA_ACTIVE) return 'failed'; // never contacts the server in sample mode
+  try {
+    const resp = await fetch(API_URL + '?action=getStudents', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain' },
+      body: JSON.stringify({ action: 'getStudents', token: candidate })
+    });
+    const result = await resp.json();
+    if (result && result.error === 'Unauthorized') return 'rejected';
+    if (Array.isArray(result)) return 'accepted';
+    return 'failed';
+  } catch (e) {
+    return 'failed';
+  }
+}
+
+async function submitPasswordScreen() {
+  if (passwordCheckInFlight) return;
+  const input = document.getElementById('password-input');
+  const btn = document.getElementById('password-submit-btn');
+  const typed = input ? String(input.value || '') : '';
+  if (!typed.trim()) {
+    setPasswordScreenMessage('Type the password first.');
+    if (input) input.focus();
+    return;
+  }
+  passwordCheckInFlight = true;
+  if (btn) { btn.disabled = true; btn.textContent = 'Checking…'; }
+  setPasswordScreenMessage('');
+  let outcome;
+  try {
+    outcome = await checkPasswordWithServer(typed);
+  } finally {
+    passwordCheckInFlight = false;
+  }
+  if (outcome === 'accepted') {
+    acceptPassword(typed);
+    return;
+  }
+  if (btn) { btn.disabled = false; btn.textContent = 'Open class data'; }
+  if (outcome === 'rejected') {
+    setPasswordScreenMessage('That password is not correct. Check it and try again.');
+  } else {
+    setPasswordScreenMessage('The app could not check the password. Your password may be correct. Check your connection and try again.');
+  }
+  if (input) { input.focus(); if (typeof input.select === 'function') input.select(); }
+}
+
+function acceptPassword(password) {
+  const kept = rememberAppPassword(password);
+  state.authFailed = false;
+  const screen = document.getElementById('password-screen');
+  if (screen) screen.remove();
+  const waiters = passwordScreenWaiters;
+  passwordScreenWaiters = [];
+  waiters.forEach(resolve => resolve());
+  if (!kept) {
+    toast('This device could not keep the password. You will need to type it again next time.', 'error', 8000);
+  } else if (state.appReady) {
+    toast('Password accepted. If something did not save, save it again.', 'info', 6000);
+  }
+}
+
+// Data & Settings button. Removes only the password, then reloads the page. The reload
+// clears every piece of class data from memory and from the page, so nothing loaded with
+// the old password can still be reached (with a keyboard or otherwise). After the reload
+// init() finds no password and shows the first-time password screen before any request.
+// Not used when the server rejects a password during a save: that path keeps the page and
+// any typed work (see passwordRejectedByServer). In sample data mode the reload keeps the
+// same URL, so it stays in sample data mode and still never contacts the server.
+function forgetPasswordOnThisDevice() {
+  if (!confirm('Forget the password on this device?\n\nThe app will close your class data and start again. Anything you have not saved will be lost. Save your work first.\n\nYou will need to type the password again to open your class data here. Your unit plans and lessons stay on this device.')) return;
+  forgetAppPassword();
+  window.location.reload();
 }
 
 // ── BATCHED LOAD — single round trip for all Sheets data ──
@@ -1384,11 +1578,11 @@ async function loadStubICsFromSheets() {
   const resp = await fetch(API_URL + '?action=loadStubICs', {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain' },
-    body: JSON.stringify({ action: 'loadStubICs', token: AUTH_TOKEN })
+    body: JSON.stringify({ action: 'loadStubICs', token: appPassword() })
   });
   const result = await resp.json();
   if (result && result.error === 'Unauthorized') {
-    state.authFailed = true;
+    passwordRejectedByServer();
     return;
   }
   if (!result || !Array.isArray(result.stubs) || !result.stubs.length) return;
@@ -7835,6 +8029,15 @@ function applyMasteryToAll(code, mastery) {
 }
 function discardBulkChanges() { if (state.bulkAssess.saving) return; state.bulkAssess.pendingChanges={}; renderBulkAssess(document.getElementById('main-content')); }
 
+// Password screen form (see PASSWORD SCREEN). A submit listener, not a click one, so
+// the Enter key and the button both work, and the browser never reloads the page.
+document.addEventListener('submit', function(e) {
+  if (e.target && e.target.id === 'password-form') {
+    e.preventDefault();
+    submitPasswordScreen();
+  }
+});
+
 document.addEventListener('click', function(e) {
   // ── Generic data-action handlers (delegated; preferred over inline onclick) ──
   const actionEl = e.target.closest('[data-action]');
@@ -7846,6 +8049,10 @@ document.addEventListener('click', function(e) {
     }
     if (act === 'toggleNavMore') {
       toggleNavMore();
+      return;
+    }
+    if (act === 'forgetPassword') {
+      forgetPasswordOnThisDevice();
       return;
     }
     if (act === 'toggleDashSubject') {
@@ -10653,6 +10860,7 @@ function isAdminAccordionOpen(key) {
       assessmentScale: false,
       exportData: false,
       driveBackup: false,
+      devicePassword: false,
       dataStatus: false,
       sheetsSetup: false,
     };
@@ -10951,6 +11159,20 @@ function renderAdmin(main) {
               <button class="btn btn-primary" type="button" onclick="driveBackupSave()">Backup to Drive now</button>
               <div class="drive-sync-indicator">${driveSyncIndicatorHtml()}</div>
             </div>
+          </div>
+        `
+      })}
+
+      <!-- Password on this device -->
+      ${buildAdminAccordionSection({
+        key: 'devicePassword',
+        title: 'Password on This Device',
+        content: `
+          <div style="padding:14px 18px">
+            <div style="font-size:12.5px;color:var(--text3);margin-bottom:14px">
+              This device keeps the class password, so you do not type it each time. On a shared computer, remove it when you finish. This removes only the password, then starts the app again. Save your work first. Your unit plans, lessons and settings stay on this device.
+            </div>
+            <button class="btn" type="button" data-action="forgetPassword">Forget password on this device</button>
           </div>
         `
       })}
@@ -11773,7 +11995,7 @@ function saveStubIC() {
         headers: { 'Content-Type': 'text/plain' },
         body: JSON.stringify({
           action: 'saveStubIC',
-          token: AUTH_TOKEN,
+          token: appPassword(),
           icId: newIC.id,
           ownerTier: newIC.ownerTier,
           icReadinessStatus: newIC.icReadinessStatus,
@@ -11784,6 +12006,7 @@ function saveStubIC() {
         })
       });
       const result = await resp.json();
+      if (result?.error === 'Unauthorized') passwordRejectedByServer();
       if (!resp.ok || result?.error || result?.success === false) {
         console.error('[StubIC] saveStubIC failed:', result?.error || resp.status);
         toast('Draft IC was not saved. It will be gone after a reload.', 'error');
@@ -11862,9 +12085,10 @@ function promoteStubIC(icId) {
       const resp = await fetch(API_URL + '?action=promoteStubIC', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ action: 'promoteStubIC', token: AUTH_TOKEN, icId, name: ic.name })
+        body: JSON.stringify({ action: 'promoteStubIC', token: appPassword(), icId, name: ic.name })
       });
       const result = await resp.json();
+      if (result?.error === 'Unauthorized') passwordRejectedByServer();
       if (!resp.ok || result?.error || result?.success === false) {
         console.error('[StubIC] promoteStubIC failed:', result?.error || resp.status);
         toast('Draft IC promotion was not saved. It will be gone after a reload.', 'error');
@@ -11896,9 +12120,10 @@ function deleteStubIC(icId) {
       const resp = await fetch(API_URL + '?action=deleteStubIC', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain' },
-        body: JSON.stringify({ action: 'deleteStubIC', token: AUTH_TOKEN, icId })
+        body: JSON.stringify({ action: 'deleteStubIC', token: appPassword(), icId })
       });
       const result = await resp.json();
+      if (result?.error === 'Unauthorized') passwordRejectedByServer();
       if (!resp.ok || result?.error || result?.success === false) {
         console.error('[StubIC] deleteStubIC failed:', result?.error || resp.status);
         toast('Draft IC delete was not saved. The draft will come back after a reload.', 'error');
@@ -13110,19 +13335,9 @@ function plannerWipeLegacyPlanningData() {
   } catch (e) {}
 }
 
-function showAuthFailureMessage(message) {
-  const main = document.getElementById('main-content');
-  if (main) main.innerHTML = `<div class="loading"><div style="margin-top:12px;color:var(--text3);font-size:13px">${message}</div></div>`;
-}
-
 async function init() {
   const verEl = document.getElementById('sidebar-version');
   if (verEl) verEl.textContent = APP_VERSION;
-  if (AUTH_TOKEN === 'PLACEHOLDER_TOKEN_REPLACE_ME') {
-    state.loading = false;
-    showAuthFailureMessage("Can't connect to your data. The app password does not match the Google password. Your data is safe. Nothing has been changed. The app password has not been set.");
-    return;
-  }
   initTheme();
   initTextSize();
   loadAssessmentScale();
@@ -13134,22 +13349,41 @@ async function init() {
   // Clean start for the consolidated planner (step 1): wipe retired surfaces' data.
   plannerWipeLegacyPlanningData();
 
-  // Show loading message
   const main = document.getElementById('main-content');
+
+  // Password gate: nothing is requested (class data or curriculum files) until this
+  // device has a password the server accepted. Sample data mode never contacts the
+  // server for class data, so it needs no password.
+  if (!SAMPLE_DATA_ACTIVE && !appPassword()) {
+    if (main) main.innerHTML = '';
+    await showPasswordScreen('missing');
+  }
+
+  // Show loading message
   if (main) main.innerHTML = `<div class="loading"><div class="spinner"></div><div style="margin-top:12px;color:var(--text3);font-size:13px">Loading your data…</div></div>`;
 
   // Run Sheets fetch and CSV fetch in parallel.
   // Try the fast batched getAll first; fall back to individual calls
-  // if the Apps Script hasn't been updated yet.
+  // if the Apps Script hasn't been updated yet. If the server rejects the stored
+  // password, show the password screen and load again once a new one is accepted.
+  // Unit plans and lessons are read from localStorage, never from this load, so a
+  // rejected password cannot overwrite them.
   const sheetsLoad = (async () => {
-    try {
-      await loadAll();
-    } catch(e) {
-      console.warn('getAll not available or failed, falling back to individual calls:', e);
-      await Promise.allSettled([
-        loadStudents(), loadProgress(), loadTaughtLog(),
-        loadStandardsJudgments(), loadProgressionPlacements(), loadTaughtICs()
-      ]);
+    for (;;) {
+      state.authFailed = false;
+      try {
+        await loadAll();
+      } catch(e) {
+        if (!state.authFailed) {
+          console.warn('getAll not available or failed, falling back to individual calls:', e);
+          await Promise.allSettled([
+            loadStudents(), loadProgress(), loadTaughtLog(),
+            loadStandardsJudgments(), loadProgressionPlacements(), loadTaughtICs()
+          ]);
+        }
+      }
+      if (!state.authFailed) return;
+      await showPasswordScreen('rejected');
     }
   })();
 
@@ -13160,25 +13394,21 @@ async function init() {
 
   if (sheetsResult.status === 'rejected') console.warn('Sheets load failed:', sheetsResult.reason);
   if (csvResult.status   === 'rejected') console.warn('CSV load failed:',    csvResult.reason);
-  if (state.authFailed) {
-    state.loading = false;
-    showAuthFailureMessage("Can't connect to your data. The app password does not match the Google password. Your data is safe. Nothing has been changed. Tell Chris to check the password.");
-    return;
-  }
 
   buildDescriptorIndex();
   // Load persisted stubs after CSVs — stub wins on any ID collision
-  try {
-    await loadStubICsFromSheets();
-  } catch(e) {
-    console.warn('[StubIC] Failed to load stubs from Sheets:', e);
-  }
-  if (state.authFailed) {
-    state.loading = false;
-    showAuthFailureMessage("Can't connect to your data. The app password does not match the Google password. Your data is safe. Nothing has been changed. Tell Chris to check the password.");
-    return;
+  for (;;) {
+    state.authFailed = false;
+    try {
+      await loadStubICsFromSheets();
+    } catch(e) {
+      console.warn('[StubIC] Failed to load stubs from Sheets:', e);
+    }
+    if (!state.authFailed) break;
+    await showPasswordScreen('rejected');
   }
   state.loading = false;
+  state.appReady = true;
   renderView();
   checkDailyLogBadge();
   updateStubBadge();

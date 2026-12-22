@@ -5096,10 +5096,22 @@ function makeTestModeSandbox(opts = {}) {
   const tmElCache = {};
   const bodyChildren = [];
   const tmBody = tmMakeStubEl();
-  tmBody.appendChild = (node) => { bodyChildren.push(node); };
+  tmBody.appendChild = (node) => {
+    bodyChildren.push(node);
+    // Real removal, so a test can see an appended element (e.g. the password screen)
+    // leave the page again.
+    node.remove = () => { const i = bodyChildren.indexOf(node); if (i >= 0) bodyChildren.splice(i, 1); };
+  };
+  // opts.trackedIds: ids that exist only while an element with that id is appended to
+  // document.body (every other id still gets an always-present stub, as before). Needed
+  // where app code checks "is this element already on the page?".
+  const trackedIds = new Set(opts.trackedIds || []);
   const tmDocumentStub = {
     addEventListener() {}, removeEventListener() {},
-    getElementById(id) { return tmElCache[id] || (tmElCache[id] = tmMakeStubEl()); },
+    getElementById(id) {
+      if (trackedIds.has(id)) return bodyChildren.find(n => n && n.id === id) || null;
+      return tmElCache[id] || (tmElCache[id] = tmMakeStubEl());
+    },
     querySelector() { return null; },
     querySelectorAll() { return []; },
     createElement() { return tmMakeStubEl(); },
@@ -5124,11 +5136,13 @@ function makeTestModeSandbox(opts = {}) {
   };
 
   const tmSandbox = {
-    console,
+    console: opts.console || console,
     document: tmDocumentStub,
     localStorage: realLocalStorageStub,
     navigator: { userAgent: 'node-test' },
-    setTimeout, clearTimeout, setInterval, clearInterval,
+    // opts.setInterval: a test whose init() runs to the end would otherwise start the real
+    // 2.5-minute Drive backup timer and keep Node from exiting.
+    setTimeout, clearTimeout, setInterval: opts.setInterval || setInterval, clearInterval,
     // opts.fetchImpl lets a test supply a real (resolving) fetch mock — the default
     // never-resolving stub is fine for every other test here, which only cares whether
     // fetch was CALLED, never about what a response would do next.
@@ -5146,6 +5160,11 @@ function makeTestModeSandbox(opts = {}) {
   // string value, and the entry check's try/catch needs to survive that too.
   if (!opts.noLocation) {
     tmSandbox.location = { href: 'http://localhost/index.html' + locationSearch, search: locationSearch, hash: '' };
+  }
+  // opts.withMatchMedia: lets init() get past initTheme() — only the password tests need
+  // init() to run further than that.
+  if (opts.withMatchMedia) {
+    tmSandbox.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
   }
   // Self-alias, matching window === globalThis in a real browser — see comment above.
   tmSandbox.window = tmSandbox;
@@ -5201,7 +5220,7 @@ function makeTestModeSandbox(opts = {}) {
     evalError = e;
   }
 
-  return { sandbox: tmSandbox, fetchCalls, backing, bodyChildren, evalError, documentElement: tmDocumentStub.documentElement };
+  return { sandbox: tmSandbox, fetchCalls, backing, bodyChildren, evalError, documentElement: tmDocumentStub.documentElement, document: tmDocumentStub };
 }
 
 test('the test-mode banner is appended to document.body with the right alert text, and uses the app\'s existing --status-danger-* semantic tokens rather than hardcoded colours (review finding — matches .planner-banner\'s own existing convention in styles.css)', () => {
@@ -6287,6 +6306,282 @@ test('dashBrowseCodes sets cdFilters exactly as the old card tap did and shows t
   assert.strictEqual(f.strand, 'all');
   assert.strictEqual(f.sort, before.sort, 'sort untouched');
   assert.strictEqual(f.search, before.search, 'search untouched');
+});
+
+// ── Class password typed once per device (no password in app.js) ─────────────────
+// These use made-up example strings only. The fetch mock plays the server: it accepts
+// PW_GOOD for any read and replies { error: 'Unauthorized' } to anything else, exactly
+// like apps-script/Code.gs doPost does for a wrong token.
+const PW_KEY = 'ct_app_password_v1';
+const PW_GOOD = 'example-correct-password';
+const PW_OLD = 'example-old-password';
+const PW_WRONG = 'example-wrong-password';
+
+function pwFlush(times = 40) {
+  let p = Promise.resolve();
+  for (let i = 0; i < times; i++) p = p.then(() => new Promise(r => setImmediate(r)));
+  return p;
+}
+
+function pwRecordingConsole() {
+  const lines = [];
+  const rec = (...args) => { lines.push(args.map(a => (a && a.stack) ? a.stack : (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')); };
+  return { lines, console: { log: rec, info: rec, warn: rec, error: rec, debug: rec } };
+}
+
+function pwResponse(obj) {
+  return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(obj), text: () => Promise.resolve('') });
+}
+
+// opts.offline: every server request rejects (no connection).
+// opts.goodPassword: the password the server accepts (default PW_GOOD).
+function pwServer(opts = {}) {
+  const good = opts.goodPassword || PW_GOOD;
+  return (url, options) => {
+    if (!options || !options.body) {
+      // Curriculum CSV fetch from GitHub: no class data, no password.
+      return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}), text: () => Promise.resolve('') });
+    }
+    if (opts.offline) return Promise.reject(new TypeError('Failed to fetch'));
+    const body = JSON.parse(options.body);
+    if (body.token !== good) return pwResponse({ error: 'Unauthorized' });
+    if (body.action === 'getStudents') return pwResponse([['id', 'first_name', 'last_name', 'year_level', 'date_added']]);
+    if (body.action === 'loadStubICs') return pwResponse({ stubs: [] });
+    if (body.action === 'driveBackupLoad') return pwResponse({ success: true, data: null });
+    if (body.action === 'driveBackupSave') return pwResponse({ success: true });
+    if (body.action === 'saveProgress') return pwResponse({ success: true, progress_id: 'p_new' });
+    return pwResponse({});
+  };
+}
+
+function pwSandbox({ store = {}, server = pwServer(), locationSearch = '' } = {}) {
+  const rc = pwRecordingConsole();
+  const sb = makeTestModeSandbox({
+    locationSearch,
+    initialStore: store,
+    fetchImpl: server,
+    trackedIds: ['password-screen'],
+    withMatchMedia: true,
+    console: rc.console,
+    setInterval: () => 0,
+  });
+  sb.consoleLines = rc.lines;
+  sb.screen = () => sb.bodyChildren.find(n => n && n.id === 'password-screen') || null;
+  sb.apiBodies = () => sb.fetchCalls.filter(c => c.options && c.options.body).map(c => JSON.parse(c.options.body));
+  sb.submit = async (typed) => {
+    sb.document.getElementById('password-input').value = typed;
+    await sb.sandbox.submitPasswordScreen();
+    await pwFlush();
+  };
+  sb.message = () => sb.document.getElementById('password-message').textContent;
+  return sb;
+}
+
+function pwAssertNeverLeaked(sb, password) {
+  sb.fetchCalls.forEach(c => assert.ok(!String(c.url).includes(password), 'the password must never be in a URL'));
+  sb.consoleLines.forEach(l => assert.ok(!l.includes(password), 'the password must never be in a console message'));
+}
+
+test('app.js holds no hardcoded password: AUTH_TOKEN is gone and every request reads appPassword()', () => {
+  assert.ok(!/\bAUTH_TOKEN\b/.test(appSrc), 'AUTH_TOKEN must not appear in app.js');
+  assert.ok(!/PLACEHOLDER_TOKEN/.test(appSrc), 'the old placeholder startup check must be gone');
+  const tokenFields = appSrc.match(/token:\s*[^,}\n]+/g) || [];
+  assert.ok(tokenFields.length >= 6, 'expected the request bodies that send a password');
+  tokenFields.forEach(t => assert.ok(/token:\s*(appPassword\(\)|candidate)/.test(t), 'unexpected password source: ' + t));
+});
+
+testAsync('password: with no password stored, the password screen shows and NOTHING is requested (no class data, no curriculum files)', async () => {
+  const sb = pwSandbox();
+  await pwFlush();
+  assert.ok(sb.screen(), 'the password screen must be on the page');
+  assert.ok(/Enter the class password/.test(sb.screen().innerHTML), 'first-time wording');
+  assert.ok(/shared computer/.test(sb.screen().innerHTML), 'must warn against using a shared computer');
+  assert.ok(!/token/i.test(sb.screen().innerHTML), 'teacher-facing words say "password", never "token"');
+  assert.strictEqual(sb.fetchCalls.length, 0, 'no request of any kind before a password is accepted');
+  assert.strictEqual(sb.sandbox.__tmGetState().appReady, false);
+});
+
+testAsync('password: a correct password is checked with an existing read action, stored on this device, and the app then loads with it', async () => {
+  const sb = pwSandbox();
+  await pwFlush();
+  await sb.submit(PW_GOOD);
+  const bodies = sb.apiBodies();
+  assert.strictEqual(bodies[0].action, 'getStudents', 'the check uses the existing getStudents read action');
+  assert.strictEqual(sb.backing[PW_KEY], PW_GOOD, 'stored only after the server accepted it');
+  assert.strictEqual(sb.screen(), null, 'the password screen closes');
+  assert.ok(bodies.some(b => b.action === 'getAll' && b.token === PW_GOOD), 'the class data load sends the accepted password');
+  assert.strictEqual(sb.sandbox.__tmGetState().appReady, true, 'init() finishes');
+  pwAssertNeverLeaked(sb, PW_GOOD);
+});
+
+testAsync('password: a wrong password shows a clear message, is not stored, and the teacher can try again', async () => {
+  const sb = pwSandbox();
+  await pwFlush();
+  await sb.submit(PW_WRONG);
+  assert.ok(sb.screen(), 'the screen stays open');
+  assert.ok(/not correct/.test(sb.message()), 'wrong-password message: ' + sb.message());
+  assert.ok(!(PW_KEY in sb.backing), 'a rejected password is never stored');
+  assert.ok(!sb.apiBodies().some(b => b.action === 'getAll'), 'no class data is loaded');
+  assert.strictEqual(sb.document.getElementById('password-submit-btn').disabled, false, 'the button works again');
+  await sb.submit(PW_GOOD);
+  assert.strictEqual(sb.backing[PW_KEY], PW_GOOD, 'the second, correct try is accepted');
+  assert.strictEqual(sb.screen(), null);
+  pwAssertNeverLeaked(sb, PW_WRONG);
+});
+
+testAsync('password: a connection failure shows a DIFFERENT message (the password may be correct) and stores nothing', async () => {
+  const sb = pwSandbox({ server: pwServer({ offline: true }) });
+  await pwFlush();
+  await sb.submit(PW_GOOD);
+  assert.ok(sb.screen(), 'the screen stays open');
+  assert.ok(/connection/.test(sb.message()) && /may be correct/.test(sb.message()), 'connection message: ' + sb.message());
+  assert.ok(!/not correct/.test(sb.message()), 'must not call the password wrong');
+  assert.ok(!(PW_KEY in sb.backing), 'nothing stored without a server answer');
+  pwAssertNeverLeaked(sb, PW_GOOD);
+});
+
+testAsync('password: a stored password the server rejects at start-up brings the screen back, and saved unit plans and lessons are not touched', async () => {
+  const units = JSON.stringify([{ id: 'u1', title: 'Keep me', lessonIds: ['l1'] }]);
+  const lessons = JSON.stringify([{ id: 'l1', title: 'Keep me too', unitId: 'u1' }]);
+  const sb = pwSandbox({ store: { [PW_KEY]: PW_OLD, ct_unit_plans_v1: units, ct_planner_lessons_v2: lessons } });
+  await pwFlush();
+  assert.ok(sb.screen(), 'the screen returns');
+  assert.ok(/Enter the password again/.test(sb.screen().innerHTML), 'rejected-password wording');
+  assert.strictEqual(sb.sandbox.__tmGetState().appReady, false, 'the app does not draw views without a working password');
+  await sb.submit(PW_GOOD);
+  assert.strictEqual(sb.backing[PW_KEY], PW_GOOD, 'the new password replaces the old one');
+  assert.strictEqual(sb.backing.ct_unit_plans_v1, units, 'unit plans on this device unchanged');
+  assert.strictEqual(sb.backing.ct_planner_lessons_v2, lessons, 'lessons on this device unchanged');
+  assert.strictEqual(sb.sandbox.__tmGetState().appReady, true, 'loading continues with the new password');
+  pwAssertNeverLeaked(sb, PW_OLD);
+});
+
+testAsync('password: when the server rejects the password LATER (mid-session save), the screen opens on top and nothing on screen or on this device is lost', async () => {
+  const units = JSON.stringify([{ id: 'u1', title: 'Keep me', lessonIds: [] }]);
+  const server = pwServer();
+  let changed = false;
+  const sb = pwSandbox({ store: { [PW_KEY]: PW_GOOD, ct_unit_plans_v1: units }, server: (u, o) => (changed && o && o.body ? pwServer({ goodPassword: 'example-new-password' })(u, o) : server(u, o)) });
+  await pwFlush();
+  assert.strictEqual(sb.sandbox.__tmGetState().appReady, true);
+  // Something typed on screen: a modal with typed text, and the main view.
+  const modal = sb.document.getElementById('modal-overlay');
+  modal.innerHTML = '<textarea>typed notes</textarea>';
+  const main = sb.document.getElementById('main-content');
+  main.innerHTML = 'MAIN VIEW';
+  changed = true; // the owner changed the password on the server
+  let threw = null;
+  try { await sb.sandbox.__tmApiCall('saveProgress', { student_id: 's1' }); } catch (e) { threw = e; }
+  await pwFlush();
+  assert.ok(threw, 'the save still fails the normal way, so its own "not saved" message shows');
+  assert.ok(sb.screen(), 'the password screen opens');
+  assert.strictEqual(modal.innerHTML, '<textarea>typed notes</textarea>', 'typed work on screen is not touched');
+  assert.strictEqual(main.innerHTML, 'MAIN VIEW', 'the view underneath is not replaced');
+  assert.strictEqual(sb.backing.ct_unit_plans_v1, units, 'unit plans on this device unchanged');
+  await sb.submit('example-new-password');
+  assert.strictEqual(sb.screen(), null, 'the screen closes on the new password');
+  assert.strictEqual(modal.innerHTML, '<textarea>typed notes</textarea>', 'typed work still there to save again');
+});
+
+testAsync('password: "Forget password on this device" removes ONLY the password from storage, then reloads the page (no overlay over still-loaded class data)', async () => {
+  const store = { [PW_KEY]: PW_GOOD, ct_unit_plans_v1: '[{"id":"u1"}]', ct_planner_lessons_v2: '[{"id":"l1"}]', ct_class_settings: '{"a":1}', ct_planner_last_drive_sync_v1: '2026-01-01T00:00:00.000Z' };
+  const sb = pwSandbox({ store });
+  await pwFlush();
+  assert.strictEqual(sb.sandbox.__tmGetState().appReady, true, 'class data loaded before forgetting');
+  let reloads = 0;
+  let confirmText = '';
+  sb.sandbox.location.reload = () => { reloads++; };
+  sb.sandbox.confirm = (msg) => { confirmText = msg; return true; };
+  const requestsBefore = sb.fetchCalls.length;
+  // Start-up writes some keys of its own (view, caches), so compare with storage as it
+  // is right before Forget.
+  const before = Object.assign({}, sb.backing);
+  assert.strictEqual(before[PW_KEY], PW_GOOD);
+  sb.sandbox.forgetPasswordOnThisDevice();
+  await pwFlush();
+  assert.ok(/not saved will be lost/.test(confirmText), 'the confirm warns that unsaved work will be lost: ' + confirmText);
+  assert.ok(!/token/i.test(confirmText), 'teacher-facing words say "password"');
+  assert.strictEqual(reloads, 1, 'the page reloads, clearing class data from memory and the page');
+  eqJson(Object.keys(sb.backing).sort(), Object.keys(before).filter(k => k !== PW_KEY).sort(), 'only the password key is removed');
+  Object.keys(before).filter(k => k !== PW_KEY).forEach(k => assert.strictEqual(sb.backing[k], before[k], 'other data unchanged: ' + k));
+  Object.keys(store).filter(k => k !== PW_KEY).forEach(k => assert.strictEqual(sb.backing[k], store[k], 'saved plans and settings unchanged: ' + k));
+  assert.strictEqual(sb.sandbox.appPassword(), '', 'no password left in memory either');
+  assert.strictEqual(sb.screen(), null, 'no password overlay is drawn over the loaded page');
+  assert.strictEqual(sb.fetchCalls.length, requestsBefore, 'forgetting sends nothing to the server');
+});
+
+testAsync('password: cancelling the "Forget password" confirm changes nothing and does not reload', async () => {
+  const sb = pwSandbox({ store: { [PW_KEY]: PW_GOOD } });
+  await pwFlush();
+  let reloads = 0;
+  sb.sandbox.location.reload = () => { reloads++; };
+  sb.sandbox.confirm = () => false;
+  sb.sandbox.forgetPasswordOnThisDevice();
+  assert.strictEqual(reloads, 0);
+  assert.strictEqual(sb.backing[PW_KEY], PW_GOOD);
+});
+
+testAsync('password: after "Forget password" the reloaded page shows the first-time password screen before any request', async () => {
+  const sb = pwSandbox({ store: { [PW_KEY]: PW_GOOD, ct_unit_plans_v1: '[]' } });
+  await pwFlush();
+  sb.sandbox.location.reload = () => {};
+  sb.sandbox.forgetPasswordOnThisDevice();
+  // Simulate the reload: a fresh page load on the same device storage.
+  const after = pwSandbox({ store: Object.assign({}, sb.backing) });
+  await pwFlush();
+  assert.ok(after.screen(), 'password screen shows');
+  assert.ok(/Enter the class password/.test(after.screen().innerHTML), 'the normal first-time wording');
+  assert.strictEqual(after.fetchCalls.length, 0, 'no request before a password is accepted');
+});
+
+testAsync('password: in sample data mode "Forget password" reloads without contacting the server', async () => {
+  const sb = pwSandbox({ locationSearch: '?testMode=1&sampleData=1' });
+  await pwFlush();
+  let reloads = 0;
+  sb.sandbox.location.reload = () => { reloads++; };
+  sb.sandbox.forgetPasswordOnThisDevice();
+  await pwFlush();
+  assert.strictEqual(reloads, 1);
+  assert.strictEqual(sb.apiBodies().length, 0, 'no request to the class-data server');
+});
+
+test('password: the "forgotten" screen text is gone (nothing uses it now)', () => {
+  assert.ok(!/forgotten/.test(appSrc), 'no forgotten screen variant left in app.js');
+});
+
+test('password: Data & Settings has a "Forget password on this device" button wired through the delegated data-action handler', () => {
+  assert.ok(/data-action="forgetPassword">Forget password on this device</.test(appSrc), 'button with the agreed label');
+  assert.ok(/act === 'forgetPassword'[\s\S]{0,60}forgetPasswordOnThisDevice\(\)/.test(appSrc), 'delegated handler calls forgetPasswordOnThisDevice');
+});
+
+testAsync('password: the Drive backup payload never contains the password', async () => {
+  const sb = pwSandbox({ store: { [PW_KEY]: PW_GOOD, ct_unit_plans_v1: JSON.stringify([{ id: 'u1', title: 'Unit', lessonIds: [] }]), ct_planner_last_drive_sync_v1: '2026-01-01T00:00:00.000Z' } });
+  await pwFlush();
+  await sb.sandbox.driveBackupSave({ silent: true });
+  await pwFlush();
+  const save = sb.apiBodies().find(b => b.action === 'driveBackupSave');
+  assert.ok(save, 'a backup was sent');
+  // DriveBackup.gs writes only these three fields to the Drive file.
+  const written = JSON.stringify({ unitPlans: save.unitPlans, lessonPlans: save.lessonPlans, savedAt: save.savedAt });
+  assert.ok(!written.includes(PW_GOOD), 'the backup content must not include the password');
+});
+
+testAsync('password: sample data mode needs no password and sends nothing to the class-data server', async () => {
+  const sb = pwSandbox({ locationSearch: '?testMode=1&sampleData=1' });
+  await pwFlush();
+  assert.strictEqual(sb.screen(), null, 'no password screen in sample data mode');
+  assert.strictEqual(sb.apiBodies().length, 0, 'no request to the class-data server');
+  assert.strictEqual(sb.sandbox.__tmGetState().appReady, true, 'the app loads');
+});
+
+testAsync('password: plain test mode asks for the password and keeps it only in the test session, never in real device storage', async () => {
+  const sb = pwSandbox({ locationSearch: '?testMode=1' });
+  await pwFlush();
+  assert.ok(sb.screen(), 'reading real data needs the password');
+  await sb.submit(PW_GOOD);
+  assert.strictEqual(sb.screen(), null);
+  assert.ok(!(PW_KEY in sb.backing), 'real device storage is never written in test mode');
+  assert.strictEqual(sb.sandbox.appPassword(), PW_GOOD, 'the test session has it');
+  assert.ok(!sb.apiBodies().some(b => b.action === 'saveProgress'), 'no writes sent');
 });
 
 // ── Summary ─────────────────────────────────────────────────────────────────────
