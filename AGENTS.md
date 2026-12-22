@@ -1,5 +1,24 @@
 # AGENTS.md
 
+## Plain language rule
+
+The owner is a teacher, not a programmer. Two kinds of writing must follow the core rules of ASD-STE100 Simplified Technical English:
+1. All text a teacher sees in the app: labels, buttons, headings, messages, errors, empty states and tooltips.
+2. All writing addressed to the owner: summaries, questions, PR titles and PR descriptions.
+
+The rules:
+- Short sentences. Instructions 20 words or fewer.
+- One instruction per sentence. Number the steps.
+- Active voice. Say who does what.
+- One word for one meaning. Keep the same word for the same thing.
+- No jargon. If a technical word cannot be avoided, explain it in plain words the first time.
+- In app text, never say "Google", "Sheets", "database", "API", "localStorage" or "sync". The agreed error style is "<Thing> was not saved. Check your connection and try again. What you typed is still here."
+- No em dashes.
+
+Code comments, commit messages and specs written for coding agents may stay technical.
+
+---
+
 ## Project overview
 This project is a static web app for teachers using:
 - `index.html`
