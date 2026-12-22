@@ -13,6 +13,7 @@ The rules:
 - One word for one meaning. Keep the same word for the same thing.
 - No jargon. If a technical word cannot be avoided, explain it in plain words the first time.
 - In app text, never say "Google", "Sheets", "database", "API", "localStorage" or "sync". The agreed error style is "<Thing> was not saved. Check your connection and try again. What you typed is still here."
+- Only say "What you typed is still here" if the code keeps the typed text after a failed save. Read the code to confirm this first. If the text is lost, leave that sentence out and tell the owner.
 - No em dashes.
 
 Code comments, commit messages and specs written for coding agents may stay technical.
