@@ -10,6 +10,14 @@
  * Repo:   https://github.com/chriswhite3140/class-tracker-split
  * Live:   https://chriswhite3140.github.io/class-tracker-split
  *
+ * v1.16.28 - Dashboard learning areas are collapsible rows, closed by default, so a phone
+ *   no longer scrolls past 12 big cards. A closed row shows icon, name, taught %, a thin
+ *   bar and "<n> not taught" (or "✓ All taught"), or only "No data" (same 0% rule as the
+ *   old card). The row header is a real button with aria-expanded and a full aria-label
+ *   ("Maths: 25% taught, 3 not taught"). Open shows the old card body (codes/strands line,
+ *   Taught bar, unchanged View gaps link, strand bars) plus a "Browse codes" link that
+ *   does what tapping the card used to do. No-data subjects are listed last, original
+ *   order kept within each group. Open state is not saved. Same formulas as before.
  * v1.16.27 - Phone bottom bar easier to read, and clear of the iPhone home indicator.
  *   index.html's viewport tag now has viewport-fit=cover, so the existing
  *   env(safe-area-inset-bottom) padding works and the bar sits above the home
@@ -780,7 +788,7 @@ if (TEST_MODE_ACTIVE) {
   })();
 }
 
-const APP_VERSION = '1.16.27';
+const APP_VERSION = '1.16.28';
 // Cache version is tied to APP_VERSION so any version bump auto-invalidates the CSV cache.
 const CSV_CACHE_VERSION = APP_VERSION;
 const LESSON_PLANS_STORAGE_KEY = 'ct_planner_lessons_v2';
@@ -5915,6 +5923,28 @@ function unitToggleCDShowAllYears() {
 }
 
 // ── DASHBOARD ──
+// v1.16.28: Dashboard learning-area order. Subjects showing "No data" (hasData false)
+// go after every subject with data; the incoming order is kept within each group.
+function orderDashSubjectsNoDataLast(items) {
+  return items.filter(it => it.hasData).concat(items.filter(it => !it.hasData));
+}
+
+// v1.16.28: open/close one Dashboard learning-area row. State lives only in the DOM,
+// so the next renderDashboard() starts every row closed again.
+function toggleDashSubject(btn) {
+  if (!btn) return;
+  const body = document.getElementById(btn.getAttribute('aria-controls'));
+  const open = btn.getAttribute('aria-expanded') !== 'true';
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  if (body) body.hidden = !open;
+}
+
+// v1.16.28: "Browse codes" inside an open row. Same three filter resets and view
+// change the whole card's onclick did before this version.
+function dashBrowseCodes(subj) {
+  cdFilters.subject = subj; cdFilters.year = 'all'; cdFilters.strand = 'all'; showView('curriculum');
+}
+
 function renderDashboard(main) {
   const totalStudents = state.students.length;
   const totalProgress = state.progress.length;
@@ -5951,11 +5981,9 @@ function renderDashboard(main) {
   const totalCodes = classYearCodes.length;
   const coveragePct = totalCodes ? Math.round((new Set(state.taughtLog.filter(t => classYearCodes.some(c => c.Code === t.code)).map(t => t.code)).size / totalCodes) * 100) : 0;
 
-  function subjectCard(subj) {
-    const col = subjectCol(subj);
-    const bg = subjectBg(subj);
-    const icon = SUBJECT_ICONS[subj] || '◈';
-
+  // v1.16.28: per-subject numbers, computed once and shared by the closed row and the
+  // open body, so the two can never disagree. Same formulas as the old subjectCard.
+  function subjectStats(subj) {
     // All codes for this subject — but if we have students, scope to their year levels
     const allSubjCodes = state.curriculumCodes.filter(c => c.Subject === subj && isCurriculumCodeEnabled(c));
     const codes = classYearLevels.length > 0
@@ -5965,8 +5993,6 @@ function renderDashboard(main) {
       : allSubjCodes;
 
     const strands = [...new Set(codes.map(c => c.Strand).filter(Boolean))].sort();
-    const assessed = state.progress.filter(p => codes.some(c => c.Code === p.code));
-    const subjAchieved = assessed.filter(p => p.mastery === 'Achieved').length;
 
     // Taught: unique codes from this subject+year that appear in taughtLog
     const taughtCodes = new Set(
@@ -5974,27 +6000,43 @@ function renderDashboard(main) {
     );
     const taughtPct = codes.length ? Math.round((taughtCodes.size / codes.length) * 100) : 0;
     const notTaughtCount = codes.length - taughtCodes.size;
+    // hasData is exactly the old card header's test: "No data" showed when taughtPct was 0.
+    return { subj, codes, strands, taughtCount: taughtCodes.size, taughtPct, notTaughtCount, hasData: taughtPct > 0 };
+  }
 
-    return `<div class="card" style="cursor:pointer" onclick="cdFilters.subject='${subj}';cdFilters.year='all';cdFilters.strand='all';showView('curriculum')">
-      <div style="padding:14px 16px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--border)">
-        <div style="width:34px;height:34px;border-radius:8px;background:${bg};display:flex;align-items:center;justify-content:center;font-size:16px;color:${col};flex-shrink:0">${icon}</div>
-        <div style="flex:1;min-width:0">
-          <div style="font-size:13px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${subj}</div>
-          <div style="font-family:'DM Mono',monospace;font-size:9px;color:var(--text3);margin-top:1px">${codes.length} codes · ${strands.length} strands${classYearLevels.length === 1 ? ' · ' + classYearLevels[0] : ''}</div>
-        </div>
-        <div style="text-align:right">
-          ${taughtPct > 0 ? `<div style="font-family:'DM Mono',monospace;font-size:11px;color:${col};font-weight:700">${taughtPct}%</div>
-          <div style="font-size:9px;color:var(--text3)">taught</div>` : `<div style="font-size:10px;color:var(--text3)">No data</div>`}
-        </div>
-      </div>
-      <div style="padding:10px 16px">
+  function subjectRow(st, idx) {
+    const subj = st.subj;
+    const { codes, strands, taughtPct, notTaughtCount } = st;
+    const col = subjectCol(subj);
+    const bg = subjectBg(subj);
+    const icon = SUBJECT_ICONS[subj] || '◈';
+    const bodyId = 'dash-subj-body-' + idx;
+
+    let status, statusText;
+    if (!st.hasData) { statusText = 'No data'; status = `<span class="dash-subj-status">No data</span>`; }
+    else if (notTaughtCount > 0) { statusText = `${taughtPct}% taught, ${notTaughtCount} not taught`; status = `<span class="dash-subj-status dash-subj-status-gap">${notTaughtCount} not taught</span>`; }
+    else { statusText = `${taughtPct}% taught, all taught`; status = `<span class="dash-subj-status dash-subj-status-done">✓ All taught</span>`; }
+
+    return `<div class="dash-subj-row">
+      <button type="button" class="dash-subj-head" data-action="toggleDashSubject" aria-expanded="false" aria-controls="${bodyId}" aria-label="${subj}: ${statusText}">
+        <span class="dash-subj-icon" style="background:${bg};color:${col}" aria-hidden="true">${icon}</span>
+        <span class="dash-subj-name">${subj}</span>
+        <span class="dash-subj-stats">
+          ${st.hasData ? `<span class="dash-subj-pct" style="color:${col}">${taughtPct}%</span>
+          <span class="dash-subj-minibar" aria-hidden="true"><span style="width:${taughtPct}%;background:${col}"></span></span>` : ''}
+          ${status}
+          <span class="dash-subj-chevron" aria-hidden="true"></span>
+        </span>
+      </button>
+      <div class="dash-subj-body" id="${bodyId}" hidden>
+        <div style="font-family:'DM Mono',monospace;font-size:9px;color:var(--text3);margin-bottom:8px">${codes.length} codes · ${strands.length} strands${classYearLevels.length === 1 ? ' · ' + classYearLevels[0] : ''}</div>
         <!-- Taught progress bar -->
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
           <div style="font-size:10px;color:var(--text3);width:52px;flex-shrink:0">Taught</div>
           <div style="flex:1;height:6px;background:var(--surface-alt);border-radius:3px;overflow:hidden">
             <div style="height:100%;width:${taughtPct}%;background:${col};border-radius:3px;transition:width 0.3s"></div>
           </div>
-          <div style="font-family:'DM Mono',monospace;font-size:9px;color:${col};width:36px;text-align:right">${taughtCodes.size}/${codes.length}</div>
+          <div style="font-family:'DM Mono',monospace;font-size:9px;color:${col};width:36px;text-align:right">${st.taughtCount}/${codes.length}</div>
         </div>
         ${notTaughtCount > 0 ? `<div style="font-size:10px;color:var(--rust);margin-bottom:8px;cursor:pointer" onclick="event.stopPropagation();state.coverageFilter={subject:'${subj}',year:'all',strand:'all',mode:'not-taught'};showView('coverage')">
           ⚠ ${notTaughtCount} code${notTaughtCount>1?'s':''} not yet taught → <span style="text-decoration:underline">View gaps</span>
@@ -6009,9 +6051,12 @@ function renderDashboard(main) {
             <div style="font-family:'DM Mono',monospace;font-size:9px;color:var(--text3);width:28px;text-align:right">${sa.length ? sp+'%' : '—'}</div>
           </div>`;
         }).join('')}
+        <button type="button" class="dash-subj-browse" data-action="dashBrowseCodes" data-subject="${subj}">Browse codes →</button>
       </div>
     </div>`;
   }
+
+  const subjectRowsHtml = orderDashSubjectsNoDataLast(subjects.map(subjectStats)).map(subjectRow).join('');
 
   main.innerHTML = `
     <div class="topbar">
@@ -6039,8 +6084,8 @@ function renderDashboard(main) {
         </div>
       </div>
       ${subjects.length > 0 ? `
-        <div style="margin-bottom:6px;font-family:'DM Mono',monospace;font-size:9px;letter-spacing:0.12em;text-transform:uppercase;color:var(--text3)">Learning Areas · click to browse codes</div>
-        <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin-bottom:20px">${subjects.map(subjectCard).join('')}</div>` : ''}
+        <div style="margin-bottom:6px;font-family:'DM Mono',monospace;font-size:9px;letter-spacing:0.12em;text-transform:uppercase;color:var(--text3)">Learning Areas · tap a subject for detail</div>
+        <div class="card dash-subj-list">${subjectRowsHtml}</div>` : ''}
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
         <div class="card">
           <div class="card-head"><div class="card-title">Students</div><button class="btn" onclick="showView('students')">View all →</button></div>
@@ -7801,6 +7846,14 @@ document.addEventListener('click', function(e) {
     }
     if (act === 'toggleNavMore') {
       toggleNavMore();
+      return;
+    }
+    if (act === 'toggleDashSubject') {
+      toggleDashSubject(actionEl);
+      return;
+    }
+    if (act === 'dashBrowseCodes' && actionEl.dataset.subject) {
+      dashBrowseCodes(actionEl.dataset.subject);
       return;
     }
     // v1.16.26: phone bottom bar + its More panel (index.html #mbar). Each target
